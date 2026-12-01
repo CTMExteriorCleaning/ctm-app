@@ -613,9 +613,10 @@ function plannedRow(j, d){
   return `<div class="item" data-open="job" data-id="${j.id}"><div class="main"><div class="t">${esc(c.name)} · ${esc(j.title || "Clean")} <span class="pill plan">Planned</span></div><div class="d">${fmtDate(d)}${j.time ? " " + esc(j.time) : ""} · ${esc(c.postcode || c.address || "")} · every ${j.repeatWeeks} wks · books itself when you mark the ${fmtDate(j.date)} clean done</div></div><div class="amt">${gbp(num(j.price))}</div></div>`;
 }
 function greet(){ const h = new Date().getHours(); return h < 12 ? "Morning" : h < 18 ? "Afternoon" : "Evening"; }
-function jobRow(j){
+function jobRow(j, clashDay){
   const c = cust(j.customerId);
-  return `<div class="item" data-open="job" data-id="${j.id}"><div class="main"><div class="t">${esc(c.name)} · ${esc(j.title || "Clean")}</div><div class="d">${fmtDate(j.date)}${j.time ? " " + esc(j.time) : ""} · ${esc(c.postcode || c.address || "")}${j.repeatWeeks ? " · every " + j.repeatWeeks + " wks" : ""}</div></div><div class="amt">${j.done ? '<span class="pill done">Done</span>' : gbp(num(j.price))}</div></div>`;
+  const clash = !j.done && clashesWith(j, typeof clashDay === "string" ? clashDay : j.date).length ? ' <span class="pill overdue">Clash</span>' : "";
+  return `<div class="item" data-open="job" data-id="${j.id}"><div class="main"><div class="t">${esc(c.name)} · ${esc(j.title || "Clean")}${clash}</div><div class="d">${fmtDate(j.date)}${j.time ? " " + esc(j.time) : ""} · ${esc(c.postcode || c.address || "")}${j.repeatWeeks ? " · every " + j.repeatWeeks + " wks" : ""}</div></div><div class="amt">${j.done ? '<span class="pill done">Done</span>' : gbp(num(j.price))}</div></div>`;
 }
 function quoteRow(q){
   const c = cust(q.customerId);
@@ -1057,6 +1058,21 @@ async function saveInvoice(){
   if (fa().token && fa().autoSend && !S.invoices[id].freeagentUrl) faSend(id, true);
 }
 
+/* clash warnings: two jobs on the same day whose times overlap (start time + hours on site).
+   Planned repeat visits count too. Jobs with no start time, or already done, are left out. */
+const toMin = t => { const [h, m] = String(t || "").split(":").map(Number); return isNaN(h) ? null : h * 60 + (m || 0); };
+function jobsOnDay(d){ return Object.values(S.jobs).filter(j => j.date === d).concat(plannedOn(d)); }
+function clashesWith(j, d){
+  const a = toMin(j.time); if (a == null || j.done || !d) return [];
+  const aEnd = a + Math.max(15, Math.round(num(j.hours || 2) * 60));
+  return jobsOnDay(d).filter(o => o.id !== j.id && !o.done).filter(o => { const b = toMin(o.time); if (b == null) return false; const bEnd = b + Math.max(15, Math.round(num(o.hours || 2) * 60)); return a < bEnd && b < aEnd; });
+}
+const dayHasClash = d => jobsOnDay(d).some(j => clashesWith(j, d).length);
+function clashHTML(j){
+  const hits = clashesWith(j, j.date); if (!hits.length) return "";
+  return `<div class="banner" style="margin-top:12px"><b>Clash:</b> this overlaps ${hits.map(o => esc(cust(o.customerId).name) + " (" + esc(o.time) + ", " + num(o.hours || 2) + " hr" + (o.date !== j.date ? ", planned repeat" : "") + ")").join(" and ")}. You can still save it.</div>`;
+}
+
 /* calendar */
 let calMonth = today().slice(0, 7), calSel = today();
 function eventsOn(d){
@@ -1076,14 +1092,14 @@ VIEWS.calendar = function(){
     const d = new Date(start); d.setDate(start.getDate() + k); const s = iso(d);
     if (k >= 35 && d.getMonth() !== m - 1) break;
     const ev = eventsOn(s);
-    cells.push(`<button class="day ${d.getMonth() !== m - 1 ? "out" : ""} ${s === today() ? "today" : ""} ${s === calSel ? "sel" : ""}" data-day="${s}" aria-label="${fmtLong(s)}, ${ev.length} items"><span class="dn">${d.getDate()}</span>${ev.slice(0, 3).map(e => `<span class="ev ${e.cls}" ${e.done ? 'style="text-decoration:line-through;opacity:.6"' : ""}>${esc(e.label)}</span>`).join("")}${ev.length > 3 ? `<span class="dn">+${ev.length - 3}</span>` : ""}</button>`);
+    cells.push(`<button class="day ${d.getMonth() !== m - 1 ? "out" : ""} ${s === today() ? "today" : ""} ${s === calSel ? "sel" : ""}" data-day="${s}" aria-label="${fmtLong(s)}, ${ev.length} items"><span class="dn">${d.getDate()}${dayHasClash(s) ? ' <span style="color:var(--bad)" title="Jobs overlap">⚠</span>' : ""}</span>${ev.slice(0, 3).map(e => `<span class="ev ${e.cls}" ${e.done ? 'style="text-decoration:line-through;opacity:.6"' : ""}>${esc(e.label)}</span>`).join("")}${ev.length > 3 ? `<span class="dn">+${ev.length - 3}</span>` : ""}</button>`);
   }
   const sel = eventsOn(calSel);
   return `<div class="head"><div><h1>${first.toLocaleDateString("en-GB", {month: "long", year: "numeric"})}</h1><p>Jobs, quote follow-ups and invoice due dates</p></div>
     <div class="row"><button class="btn" data-cal="-1" aria-label="Previous month">‹</button><button class="btn" data-cal="0">Today</button><button class="btn" data-cal="1" aria-label="Next month">›</button><button class="btn primary" data-act="newJob">Book a job</button></div></div>
   <section class="panel"><div class="cal">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => `<div class="dow">${d}</div>`).join("")}${cells.join("")}</div>
     <div class="row hint" style="margin-top:10px"><span class="pill job">Job</span><span class="pill plan">Planned repeat</span><span class="pill due">Follow-up</span><span class="pill overdue">Invoice due</span></div></section>
-  <section class="panel"><div class="row"><h3>${fmtLong(calSel)}</h3><span class="spacer"></span>${sel.some(e => e.open === "job" && !e.planned) ? `<button class="btn sm" data-act="route" data-date="${calSel}">Plan route</button>` : ""}</div><div class="list">${sel.length ? sel.map(e => e.planned ? plannedRow(S.jobs[e.id], calSel) : e.open === "job" ? jobRow(S.jobs[e.id]) : `<div class="item" data-open="${e.open}" data-id="${e.id}"><div class="main"><div class="t">${esc(e.label)}</div></div><span class="pill ${e.cls === "fu" ? "due" : "overdue"}">${e.cls === "fu" ? "Follow-up" : "Invoice"}</span></div>`).join("") : `<div class="empty">Nothing on this day.</div>`}</div></section>`;
+  <section class="panel"><div class="row"><h3>${fmtLong(calSel)}</h3><span class="spacer"></span>${sel.some(e => e.open === "job" && !e.planned) ? `<button class="btn sm" data-act="route" data-date="${calSel}">Plan route</button>` : ""}</div><div class="list">${sel.length ? sel.map(e => e.planned ? plannedRow(S.jobs[e.id], calSel) : e.open === "job" ? jobRow(S.jobs[e.id], calSel) : `<div class="item" data-open="${e.open}" data-id="${e.id}"><div class="main"><div class="t">${esc(e.label)}</div></div><span class="pill ${e.cls === "fu" ? "due" : "overdue"}">${e.cls === "fu" ? "Follow-up" : "Invoice"}</span></div>`).join("") : `<div class="empty">Nothing on this day.</div>`}</div></section>`;
 };
 let jdraft = null;
 VIEWS.job = function(){
@@ -1101,6 +1117,7 @@ VIEWS.job = function(){
     <label class="f">Hours on site<input type="number" step="0.5" id="j-hours" value="${esc(j.hours)}"></label>
     <label class="f">Repeat<select id="j-repeat">${[[0,"One-off"],[4,"Every 4 weeks"],[6,"Every 6 weeks"],[8,"Every 8 weeks"],[12,"Every 3 months"],[26,"Every 6 months"],[52,"Once a year"]].map(([v, l]) => `<option value="${v}" ${num(j.repeatWeeks) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f wide">Job notes<textarea id="j-notes">${esc(j.notes)}</textarea></label></div>
+    <div id="j-clash">${clashHTML(j)}</div>
     ${c ? `<p class="hint" style="margin-top:10px">${esc([c.address, c.postcode].filter(Boolean).join(", "))} ${phoneLink(c.phone)}</p>` : ""}</section>
   ${isNew ? "" : `<section class="panel"><div class="row">
     ${j.done ? `<span class="pill done">Done</span><button class="btn sm" data-act="undoJob">Not done</button>` : `<button class="btn primary" data-act="doneJob">Mark done${num(j.repeatWeeks) ? " and book next" : ""}</button>`}
@@ -1511,6 +1528,7 @@ document.addEventListener("input", ev => {
   if (t.dataset.l != null && draft && t.dataset.k !== "serviceId" && t.dataset.k !== "propType") {
     const l = draft.lines[+t.dataset.l]; l[t.dataset.k] = t.value; $("#calc" + t.dataset.l).innerHTML = calcHTML(l); $("#q-totals").innerHTML = totalsHTML(draft); return;
   }
+  if (["j-date","j-time","j-hours"].includes(t.id) && jdraft && $("#j-clash")) { readJobForm(); $("#j-clash").innerHTML = clashHTML(jdraft); return; }
   if ((t.id === "q-discount") && draft) { draft.discount = num(t.value); $("#q-totals").innerHTML = totalsHTML(draft); }
 });
 document.addEventListener("change", ev => {
@@ -1612,7 +1630,7 @@ const ACTIONS = {
   routeMove: async (el, id) => { const list = routeJobs(routeDate), i = list.findIndex(j => j.id === id), k = i + Number(el.dataset.dir); if (i < 0 || k < 0 || k >= list.length) return; [list[i], list[k]] = [list[k], list[i]]; await saveStops(list); render(); },
   newJob: () => { jdraft = {customerId: "", title: "", price: "", date: view.name === "calendar" ? calSel : addDays(today(), 1), time: "09:00", hours: 2, repeatWeeks: 0, notes: "", done: false}; go("job"); },
   cancelJob: () => { jdraft = null; go("calendar"); },
-  saveJob: async () => { readJobForm(); if (!jdraft.customerId) { toast("Choose a customer first."); return; } const id = await put("jobs", jdraft); jdraft = Object.assign({}, S.jobs[id]); toast("Job saved for " + fmtDate(jdraft.date)); calSel = jdraft.date; calMonth = jdraft.date.slice(0, 7); go("calendar"); },
+  saveJob: async () => { readJobForm(); if (!jdraft.customerId) { toast("Choose a customer first."); return; } const id = await put("jobs", jdraft); jdraft = Object.assign({}, S.jobs[id]); const cl = clashesWith(jdraft, jdraft.date); toast("Job saved for " + fmtDate(jdraft.date) + (cl.length ? ". Heads up, it clashes with " + cust(cl[0].customerId).name : "")); calSel = jdraft.date; calMonth = jdraft.date.slice(0, 7); go("calendar"); },
   doneJob: async () => {
     readJobForm(); const j = Object.assign({}, jdraft, {done: true, doneOn: today()}); await put("jobs", j);
     const booked = num(j.repeatWeeks) && Object.values(S.jobs).find(o => sameRound(o, j) && !o.done && o.date > j.date);
