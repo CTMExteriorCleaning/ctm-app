@@ -73,6 +73,7 @@ main{max-width:1100px;margin:0 auto;padding-block:22px 48px;
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;min-width:0}
 .panel > h2,.panel > h3{margin-bottom:10px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+.rtab{width:100%;border-collapse:collapse;font-size:14px}.rtab th,.rtab td{padding:7px 6px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}.rtab th:first-child,.rtab td:first-child{text-align:left;white-space:normal}.rtab thead th{border-top:0;font-size:12px;color:var(--muted);font-weight:600}.rwrap{overflow-x:auto}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
 .stat .k{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600}
@@ -430,10 +431,10 @@ const TABS = [
   ["invoices","Invoices",'<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6"/>'],
   ["business","Business",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3.6 15H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 9.7 4.4V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>']
 ];
-const TAB_OF = {importLeads: "customers", quote: "quotes", quoteEdit: "quotes", customer: "customers", customerEdit: "customers", invoice: "invoices", invoiceEdit: "invoices", job: "calendar", route: "calendar"};
+const TAB_OF = {results: "today", importLeads: "customers", quote: "quotes", quoteEdit: "quotes", customer: "customers", customerEdit: "customers", invoice: "invoices", invoiceEdit: "invoices", job: "calendar", route: "calendar"};
 function go(name, extra){
   view = Object.assign({name}, extra || {});
-  if (TABS.some(t => t[0] === name)) { try { history.replaceState(null, "", "#" + name); } catch (e) {} }
+  if (TABS.some(t => t[0] === name) || name === "results") { try { history.replaceState(null, "", "#" + name); } catch (e) {} }
   render(true); window.scrollTo(0, 0);
 }
 const EDITORS = new Set(["quoteEdit","customerEdit","invoiceEdit","job","business"]);
@@ -572,7 +573,7 @@ VIEWS.today = function(){
   const decided = qMonth.filter(q => q.status === "accepted" || q.status === "declined").length;
   return `
   <div class="head"><div><h1>${esc(greet())}${b.owner ? ", " + esc(b.owner.split(" ")[0]) : ""}</h1><p>${fmtLong(t)}</p></div>
-    <div class="row"><button class="btn" data-act="newCustomer">New customer</button><button class="btn primary" data-act="newQuote">New quote</button></div></div>
+    <div class="row"><button class="btn" data-tab="results">Results</button><button class="btn" data-act="newCustomer">New customer</button><button class="btn primary" data-act="newQuote">New quote</button></div></div>
   <div class="stats">
     <div class="stat"><div class="k">Paid this month</div><div class="v num">${gbp(paidMonth)}</div></div>
     <div class="stat"><div class="k">Owed to you</div><div class="v num">${gbp(owed)}</div><div class="s">${Object.values(S.invoices).filter(i => invStatus(i) === "overdue").length} overdue</div></div>
@@ -1091,6 +1092,82 @@ function clashHTML(j){
   return `<div class="banner" style="margin-top:12px"><b>Clash:</b> this overlaps ${hits.map(o => esc(cust(o.customerId).name) + " (" + esc(o.time) + ", " + num(o.hours || 2) + " hr" + (o.date !== j.date ? ", planned repeat" : "") + ")").join(" and ")}. You can still save it.</div>`;
 }
 
+/* results: where work comes from, where it is, what pays, and the driving it takes */
+let resPeriod = "month";
+const RES_PERIODS = [["month","This month"],["3m","Last 3 months"],["year","This year"],["12m","Last 12 months"],["all","All time"]];
+function resFrom(){
+  const t = today();
+  return {month: t.slice(0, 7) + "-01", "3m": addDays(t, -91), year: t.slice(0, 4) + "-01-01", "12m": addDays(t, -365), all: "0000"}[resPeriod];
+}
+const inRes = d => !!d && String(d).slice(0, 10) >= resFrom() && String(d).slice(0, 10) <= today();
+const areaOf = c => (custPc(c).split(" ")[0]) || "No postcode";
+function resTable(head, rows, empty){
+  if (!rows.length) return `<div class="empty">${empty}</div>`;
+  return `<div class="rwrap"><table class="rtab"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td>${i ? v : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+// Driving for done jobs: each day from home, through the stops in order, and back.
+let resGeoKey = "";
+function resMiles(jobs){
+  const home = pcOf(routeStart()), back = biz().routeReturn !== false;
+  const days = {}; jobs.forEach(j => (days[j.date] = days[j.date] || []).push(j));
+  const pcs = [home].concat(jobs.map(j => custPc(cust(j.customerId)))).filter(Boolean);
+  const need = pcs.filter(p => !(p in GEO));
+  if (need.length){ const key = [...new Set(need)].join("|"); if (resGeoKey !== key){ resGeoKey = key; geocode(need).then(() => { if (view.name === "results") render(); }).catch(() => {}); } return null; }
+  let total = 0;
+  Object.values(days).forEach(list => {
+    list.sort((a, b) => (num(a.stop) || 999) - (num(b.stop) || 999) || (a.time || "").localeCompare(b.time || ""));
+    let at = home ? GEO[home] : null;
+    list.forEach(j => { const g = GEO[custPc(cust(j.customerId))]; if (g && at) total += miles(at, g) * ROAD; if (g) at = g; });
+    if (back && home && at && GEO[home]) total += miles(at, GEO[home]) * ROAD;
+  });
+  return {miles: Math.round(total), days: Object.keys(days).length};
+}
+VIEWS.results = function(){
+  const b = biz(), perMile = b.costPerMile != null && b.costPerMile !== "" ? num(b.costPerMile) : 0.45;
+  const paid = Object.values(S.invoices).filter(i => i.status === "paid" && inRes(i.paidOn));
+  const money = paid.reduce((s, i) => s + totals(i).total, 0);
+  const vat = paid.reduce((s, i) => s + totals(i).vat, 0);
+  const done = Object.values(S.jobs).filter(j => j.done && inRes(j.doneOn || j.date));
+  const quotes = Object.values(S.quotes).filter(q => inRes(q.date) && q.status !== "draft");
+  const leads = Object.values(S.customers).filter(c => inRes(c.leadDate || c.createdAt));
+  const m = resMiles(done);
+  const driveCost = m ? m.miles * perMile : 0;
+  const pct = (a, n) => n ? Math.round(a / n * 100) + "%" : "–";
+  // By source
+  const src = {};
+  const sOf = c => (c && c.source) || "Not set";
+  const sRow = k => src[k] = src[k] || {leads: 0, quoted: 0, won: 0, money: 0};
+  leads.forEach(c => sRow(sOf(c)).leads++);
+  quotes.forEach(q => { const r = sRow(sOf(S.customers[q.customerId])); r.quoted++; if (q.status === "accepted") r.won++; });
+  paid.forEach(i => sRow(sOf(S.customers[i.customerId])).money += totals(i).total);
+  const srcRows = Object.entries(src).sort((a, b) => b[1].money - a[1].money || b[1].leads - a[1].leads).map(([k, r]) => [k, r.leads, r.quoted, pct(r.won, r.quoted), gbp(r.money)]);
+  // By area (postcode district)
+  const area = {};
+  done.forEach(j => { const k = areaOf(cust(j.customerId)); (area[k] = area[k] || {jobs: 0, money: 0}).jobs++; });
+  paid.forEach(i => { const k = areaOf(cust(i.customerId)); (area[k] = area[k] || {jobs: 0, money: 0}).money += totals(i).total; });
+  const areaRows = Object.entries(area).sort((a, b) => b[1].money - a[1].money).map(([k, r]) => [k, r.jobs, gbp(r.money), r.jobs ? gbp(r.money / r.jobs) : "–"]);
+  // By job type (each line on paid invoices; discounts left out)
+  const type = {};
+  paid.forEach(i => (i.lines || []).forEach(l => { const k = (l.serviceId && S.services[l.serviceId] && S.services[l.serviceId].name) || l.name || "Other"; const r = type[k] = type[k] || {n: 0, money: 0}; r.n++; r.money += lineAmount(l).amount; }));
+  const typeRows = Object.entries(type).sort((a, b) => b[1].money - a[1].money).map(([k, r]) => [k, r.n, gbp(r.money), gbp(r.money / r.n)]);
+  return `<div class="head"><div><h1>Results</h1><p>Money in, where it came from, and the driving it took</p></div>
+    <div class="row"><select id="res-period" aria-label="Period">${RES_PERIODS.map(([k, l]) => `<option value="${k}" ${resPeriod === k ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+  <div class="stats">
+    <div class="stat"><div class="k">Money in</div><div class="v num">${gbp(money)}</div><div class="s">${paid.length} invoice${paid.length === 1 ? "" : "s"} paid${vat ? ", " + gbp(vat) + " of it VAT" : ""}</div></div>
+    <div class="stat"><div class="k">Jobs done</div><div class="v num">${done.length}</div><div class="s">${m ? m.days + " working day" + (m.days === 1 ? "" : "s") : ""}</div></div>
+    <div class="stat"><div class="k">Driving</div><div class="v num">${m ? m.miles.toLocaleString("en-GB") + " mi" : "…"}</div><div class="s">${m ? "about " + gbp(driveCost) + " at " + gbp(perMile) + "/mile" : "Looking up postcodes"}</div></div>
+    <div class="stat"><div class="k">Left after driving</div><div class="v num">${m ? gbp(money - vat - driveCost) : "…"}</div><div class="s">Money in, less VAT and driving</div></div>
+  </div>
+  <section class="panel"><h2>Where your work comes from</h2><p class="hint">From "How they found you" on each customer. Leads are customers added in this period.</p>
+    ${resTable(["Source", "Leads", "Quoted", "Won", "Paid"], srcRows, "Nothing in this period yet.")}</section>
+  <section class="panel"><h2>By area</h2><p class="hint">Postcode district of each customer. Jobs are cleans marked done in this period.</p>
+    ${resTable(["Area", "Jobs", "Paid", "Per job"], areaRows, "Nothing in this period yet.")}</section>
+  <section class="panel"><h2>By job type</h2><p class="hint">Each service on invoices paid in this period, before any discount.</p>
+    ${resTable(["Service", "Times", "Paid", "Average"], typeRows, "No paid invoices in this period yet.")}</section>
+  <section class="panel"><h2>Driving cost</h2><p class="hint">Miles are rough: straight-line distance between postcodes, plus 30% for roads, from your route start and back each day. Change the cost per mile to what your van really costs (HMRC's rate is 45p).</p>
+    <div class="row" style="margin-top:8px"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Cost per mile (£)<input type="number" step="0.01" id="res-cpm" value="${esc(perMile)}" style="width:90px"></label><button class="btn sm" data-act="saveCpm">Save</button></div></section>`;
+};
+
 /* calendar */
 let calMonth = today().slice(0, 7), calSel = today();
 function eventsOn(d){
@@ -1560,6 +1637,7 @@ document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.eston) { const id = t.dataset.eston; const e = est.sel[id] = est.sel[id] || {}; e.on = t.checked; estRefresh(id); if (t.checked) { const box = $(`[data-est="${id}"]`); if (box && !box.value) box.focus(); } return; }
   if (t.id === "est-prop") { est.prop = t.value; render(); return; }
+  if (t.id === "res-period") { resPeriod = t.value; render(); return; }
   if (t.id === "r-date" && t.value) { routeDate = t.value; render(); return; }
   if (t.id === "r-time" && t.value) { put("settings", Object.assign({}, biz(), {id: "business", routeTime: t.value})).then(() => render()); return; }
   if (t.id === "r-home") { put("settings", Object.assign({}, biz(), {id: "business", routeReturn: t.checked})).then(() => render()); return; }
@@ -1632,6 +1710,7 @@ const ACTIONS = {
   },
   bookRepeat: (el, id) => { const box = $("#bookbox"); if (box) box.innerHTML = `<div class="fields" style="margin-top:10px"><label class="f">What's the job<input type="text" id="b-title" placeholder="e.g. Window clean"></label><label class="f">Price (£)<input type="number" step="0.01" id="b-price"></label></div>` + bookForm({act: "confirmRepeat", id, repeatWeeks: 4}); },
   confirmRepeat: async (el, id) => { await createJob({customerId: id, title: $("#b-title").value.trim() || "Clean", price: num($("#b-price").value)}); render(); },
+  saveCpm: async () => { await put("settings", Object.assign({}, biz(), {id: "business", costPerMile: num($("#res-cpm").value)})); toast("Cost per mile saved"); render(); },
   depPaid: async (el, id) => { await put("quotes", Object.assign({}, S.quotes[id], {depositPaidOn: today()})); toast("Deposit marked as paid. It comes off the first invoice for this quote."); render(); },
   depUnpaid: async (el, id) => { const q = Object.assign({}, S.quotes[id]); delete q.depositPaidOn; await put("quotes", q); render(); },
   toInvoice: (el, id) => { const q = S.quotes[id]; startInvoice({customerId: q.customerId, quoteId: q.id, lines: q.lines, discount: q.discount, notes: q.notes, vatOn: q.vatOn, vatRate: q.vatRate}); },
@@ -1723,7 +1802,7 @@ const ACTIONS = {
 /* ---------- boot ---------- */
 window.addEventListener("online", () => connected && render()); window.addEventListener("offline", () => connected && render());
 const h = (location.hash || "").slice(1);
-if (TABS.some(t => t[0] === h)) view = {name: h};
+if (TABS.some(t => t[0] === h) || h === "results") view = {name: h};
 renderTabs();
 initStore();
 })();
