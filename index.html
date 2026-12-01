@@ -323,15 +323,18 @@ async function nextNumber(kind){
 }
 
 /* ---------- money ---------- */
+// Bigger-job rates, written like "50=4, 100=3.50": over 50 the whole job is £4 a unit, over 100 it's £3.50.
+function parseTiers(t){ return String(t || "").split(/[,;\n]+/).map(p => p.split(/[=:@]/)).filter(p => p.length === 2 && p[0].trim() !== "" && p[1].trim() !== "").map(([o, r]) => ({over: num(o), rate: num(String(r).replace(/[£\s]/g, ""))})).filter(t => t.over > 0 && t.rate > 0).sort((a, b) => a.over - b.over); }
+function tierRate(l, qty){ let r = num(l.rate), tier = null; parseTiers(l.tiers).forEach(t => { if (qty > t.over) { r = t.rate; tier = t; } }); return {rate: r, tier}; }
 function lineAmount(l){
-  let base = 0, qty = 0;
+  let base = 0, qty = 0, rate = num(l.rate), tier = null;
   if (l.unit === "property") base = num(l.propRate);
   else if (l.unit === "fixed") base = num(l.rate);
-  else { qty = l.unit === "item" ? num(l.measure) : measure(l.measure); base = qty * num(l.rate); }
+  else { qty = l.unit === "item" ? num(l.measure) : measure(l.measure); ({rate, tier} = tierRate(l, qty)); base = qty * rate; }
   let amount = base, minApplied = false;
   if (num(l.min) > 0 && base > 0 && base < num(l.min)){ amount = num(l.min); minApplied = true; }
   if (l.override !== "" && l.override != null && !isNaN(parseFloat(l.override))) amount = num(l.override);
-  return {qty: r2(qty), base: r2(base), amount: r2(amount), minApplied};
+  return {qty: r2(qty), base: r2(base), amount: r2(amount), minApplied, rate, tier};
 }
 function totals(doc){
   const lines = doc.lines || [];
@@ -343,6 +346,14 @@ function totals(doc){
   const vat = vatOn ? r2(net * vatRate / 100) : 0;
   return {sub, disc, net, vat, vatOn, vatRate, total: r2(net + vat)};
 }
+// Deposit to book: the amount typed on the quote, or else the Business % of the total.
+function depositOf(q){
+  if (!q) return 0;
+  if (q.deposit !== "" && q.deposit != null) return r2(Math.min(num(q.deposit), totals(q).total));
+  return r2(totals(q).total * num(biz().depositPct) / 100);
+}
+// Deposit already paid that comes off this invoice (taken once, by the first invoice made from the quote).
+const invDeposit = i => r2(num(i && i.depositPaid));
 // What the customer sees under each line. Quotes show just the service and price
 // (plus the property type), not the rate, size or minimum-charge workings.
 function docLineText(kind, l){
@@ -353,9 +364,9 @@ function lineText(l){
   const a = lineAmount(l);
   if (l.unit === "property") return PROP_LABEL[l.propType] || "";
   if (l.unit === "fixed") return "";
-  if (l.unit === "item") return a.qty + " × " + gbp(num(l.rate));
+  if (l.unit === "item") return a.qty + " × " + gbp(a.rate);
   const u = l.unit === "m2" ? "m²" : "m";
-  return a.qty + " " + u + " @ " + gbp(num(l.rate)) + "/" + u + (a.minApplied ? " (minimum charge)" : "");
+  return a.qty + " " + u + " @ " + gbp(a.rate) + "/" + u + (a.minApplied ? " (minimum charge)" : "");
 }
 
 /* ---------- derived ---------- */
@@ -711,7 +722,7 @@ let draft = null;
 function newLine(svc){
   if (!svc) return {name: "", unit: "fixed", rate: 0, min: 0, measure: "", propType: "semi", propRate: 0, override: "", note: ""};
   return {serviceId: svc.id, name: svc.name, unit: svc.unit, rate: num(svc.rate), min: num(svc.min), measure: "", propType: "semi",
-    propRate: svc.unit === "property" ? num((svc.prop || {}).semi) : 0, override: "", note: ""};
+    propRate: svc.unit === "property" ? num((svc.prop || {}).semi) : 0, tiers: svc.tiers || "", override: "", note: ""};
 }
 function startQuote(customerId, from){
   draft = from ? JSON.parse(JSON.stringify(from)) : {customerId: customerId || "", date: today(), status: "draft", lines: [], discount: 0, notes: "", vatOn: biz().vatOn, vatRate: biz().vatRate};
@@ -745,6 +756,7 @@ function calcHTML(l, a){
   a = a || lineAmount(l);
   const bits = [];
   if (l.unit === "m2" || l.unit === "m" || l.unit === "item") bits.push(`Measured <b>${a.qty}${l.unit === "m2" ? " m²" : l.unit === "m" ? " m" : ""}</b>`);
+  if (a.tier) bits.push(`Over ${a.tier.over}, so <b>${gbp(a.rate)}</b> a ${l.unit === "m2" ? "m²" : l.unit === "m" ? "metre" : "item"}`);
   if (num(l.min) > 0) bits.push(`Minimum <b>${gbp(num(l.min))}</b>${a.minApplied ? " (applied)" : ""}`);
   bits.push(`Line total <b>${gbp(a.amount)}</b>`);
   return bits.join("");
@@ -773,6 +785,7 @@ VIEWS.quoteEdit = function(){
   <section class="panel"><div class="row" style="align-items:flex-start;gap:24px">
     <div class="fields" style="flex:1;min-width:240px">
       <label class="f">Discount (£)<input type="number" step="0.01" inputmode="decimal" id="q-discount" value="${esc(d.discount || "")}" placeholder="0"></label>
+      <label class="f">Deposit to book (£)<input type="number" step="0.01" inputmode="decimal" id="q-deposit" value="${esc(d.deposit != null ? d.deposit : "")}" placeholder="${num(b.depositPct) ? num(b.depositPct) + "% of total" : "none"}"></label>
       <label class="f check" style="flex-direction:row;align-self:end"><input type="checkbox" id="q-vat" ${d.vatOn ? "checked" : ""}> Add VAT at ${esc(b.vatRate)}%</label>
       <label class="f wide">Notes for the customer<textarea id="q-notes" placeholder="Access, parking, anything they should know">${esc(d.notes)}</textarea></label>
       <label class="f wide">Private notes (not on the quote)<textarea id="q-private" placeholder="e.g. heavy moss on north side, bring the surface cleaner">${esc(d.privateNotes || "")}</textarea></label>
@@ -786,7 +799,7 @@ function totalsHTML(d){
 async function saveQuote(){
   const d = draft;
   d.customerId = $("#q-customer").value; d.date = $("#q-date").value || today();
-  d.discount = num($("#q-discount").value); d.notes = $("#q-notes").value; d.privateNotes = $("#q-private").value; d.vatOn = $("#q-vat").checked; d.vatRate = num(biz().vatRate);
+  d.discount = num($("#q-discount").value); d.deposit = $("#q-deposit").value.trim() === "" ? "" : num($("#q-deposit").value); d.notes = $("#q-notes").value; d.privateNotes = $("#q-private").value; d.vatOn = $("#q-vat").checked; d.vatRate = num(biz().vatRate);
   if (!d.lines.some(l => l.name || l.serviceId)) { toast("Add at least one service."); return; }
   if (!$("#quick").hidden && $("#qc-name").value.trim()){
     d.customerId = await put("customers", {name: $("#qc-name").value.trim(), phone: $("#qc-phone").value.trim(), email: $("#qc-email").value.trim(), address: $("#qc-address").value.trim(), postcode: $("#qc-postcode").value.trim().toUpperCase(), source: $("#qc-source").value, notes: ""});
@@ -813,17 +826,19 @@ function docHTML(kind, rec){
       <div class="meta">${kind === "quote" ? "Date: " + fmtLong(rec.date) + "<br>Valid until: " + fmtLong(addDays(rec.date, num(b.validDays) || 30)) : "Issued: " + fmtLong(rec.date) + "<br>Due: " + fmtLong(rec.dueDate)}</div></div></div>
     <div class="meta" style="margin-top:14px;white-space:pre-line"><b style="color:#14222b">${kind === "quote" ? "Prepared for" : "Bill to"}</b>\n${esc([c.name, c.address, c.postcode].filter(Boolean).join("\n"))}</div>
     <table><thead><tr><th>Description</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="tot"><span>Subtotal</span><span style="text-align:right">${gbp(t.sub)}</span>${t.disc ? `<span>Discount</span><span style="text-align:right">-${gbp(t.disc)}</span>` : ""}${t.vatOn ? `<span>VAT ${t.vatRate}%</span><span style="text-align:right">${gbp(t.vat)}</span>` : ""}<span class="g">Total</span><span class="g" style="text-align:right">${gbp(t.total)}</span></div>
+    <div class="tot"><span>Subtotal</span><span style="text-align:right">${gbp(t.sub)}</span>${t.disc ? `<span>Discount</span><span style="text-align:right">-${gbp(t.disc)}</span>` : ""}${t.vatOn ? `<span>VAT ${t.vatRate}%</span><span style="text-align:right">${gbp(t.vat)}</span>` : ""}<span class="g">Total</span><span class="g" style="text-align:right">${gbp(t.total)}</span>${kind === "quote" && depositOf(rec) > 0 ? `<span>Deposit to book${rec.depositPaidOn ? " (paid)" : ""}</span><span style="text-align:right">${gbp(depositOf(rec))}</span>` : ""}${kind === "invoice" && invDeposit(rec) > 0 ? `<span>Deposit paid</span><span style="text-align:right">-${gbp(invDeposit(rec))}</span><span class="g">Left to pay</span><span class="g" style="text-align:right">${gbp(t.total - invDeposit(rec))}</span>` : ""}</div>
     <div class="foot">${t.vatOn ? (b.vatNo ? "VAT number: " + esc(b.vatNo) : "") : "No VAT charged."}</div>
     ${rec.notes ? `<div class="foot">${esc(rec.notes)}</div>` : ""}
     ${bank}
-    <div class="foot">${esc(kind === "quote" ? b.quoteNote : b.invoiceNote)}</div></div>`;
+    <div class="foot">${esc(kind === "quote" ? b.quoteNote : b.invoiceNote)}</div>
+    ${kind === "quote" && String(b.terms || "").trim() ? `<div class="foot"><b>Terms and conditions</b>\n${esc(b.terms.trim())}</div>` : ""}</div>`;
 }
 function shareText(kind, rec){
   const b = biz(), c = cust(rec.customerId), t = totals(rec), first = (c.name || "").split(" ")[0];
   const items = (rec.lines || []).map(l => "• " + l.name + " – " + gbp(lineAmount(l).amount)).join("\n");
-  if (kind === "quote") return `Hi ${first}, thanks for getting in touch with ${b.name}. Here's your quote (${rec.number}):\n\n${items}\n\nTotal: ${gbp(t.total)}${t.vatOn ? " inc. VAT" : ""}\n\nThe quote is valid for ${b.validDays} days. Just reply here to book a date.\n\n${b.owner || b.name}${b.phone ? "\n" + b.phone : ""}`;
-  return `Hi ${first}, here's your invoice ${rec.number} from ${b.name}.\n\n${items}\n\nTotal due: ${gbp(t.total)} by ${fmtLong(rec.dueDate)}.${b.accountNo ? `\n\nBank transfer to ${b.bankName}\nSort code ${b.sortCode}\nAccount ${b.accountNo}\nReference ${rec.number}` : ""}\n\nThank you!\n${b.owner || b.name}`;
+  const dep = kind === "quote" ? depositOf(rec) : 0, paidDep = kind === "invoice" ? invDeposit(rec) : 0;
+  if (kind === "quote") return `Hi ${first}, thanks for getting in touch with ${b.name}. Here's your quote (${rec.number}):\n\n${items}\n\nTotal: ${gbp(t.total)}${t.vatOn ? " inc. VAT" : ""}${dep > 0 ? `\nA deposit of ${gbp(dep)} secures your date.` : ""}\n\nThe quote is valid for ${b.validDays} days. Just reply here to book a date.\n\n${b.owner || b.name}${b.phone ? "\n" + b.phone : ""}`;
+  return `Hi ${first}, here's your invoice ${rec.number} from ${b.name}.\n\n${items}\n\n${paidDep > 0 ? `Total ${gbp(t.total)}, less your ${gbp(paidDep)} deposit.\nLeft to pay: ${gbp(t.total - paidDep)}` : `Total due: ${gbp(t.total)}`} by ${fmtLong(rec.dueDate)}.${b.accountNo ? `\n\nBank transfer to ${b.bankName}\nSort code ${b.sortCode}\nAccount ${b.accountNo}\nReference ${rec.number}` : ""}\n\nThank you!\n${b.owner || b.name}`;
 }
 function sendBar(kind, rec){
   const c = cust(rec.customerId), txt = shareText(kind, rec);
@@ -850,6 +865,7 @@ VIEWS.quote = function(){
     ${q.status === "accepted" && !inv ? `<button class="btn" data-act="toInvoice" data-id="${q.id}">Turn into invoice</button>` : ""}
     ${inv ? `<button class="btn" data-open="invoice" data-id="${inv.id}">Invoice ${esc(inv.number)} (${invStatus(inv)})</button>` : ""}
     ${q.status === "declined" ? `<button class="btn" data-act="reopen" data-id="${q.id}">Reopen</button>` : ""}
+    ${depositOf(q) > 0 && q.status !== "declined" && q.status !== "draft" ? (q.depositPaidOn ? `<span class="pill paid">Deposit ${gbp(depositOf(q))} paid ${fmtDate(q.depositPaidOn)}</span><button class="btn sm ghost" data-act="depUnpaid" data-id="${q.id}">Undo</button>` : `<button class="btn" data-act="depPaid" data-id="${q.id}">Deposit ${gbp(depositOf(q))} paid</button>`) : ""}
     <span class="spacer"></span><span id="delq"><button class="btn sm ghost danger" data-act="askDel" data-kind="quotes" data-id="${q.id}">Delete</button></span></div>
     ${q.privateNotes ? `<p class="hint" style="margin-top:10px"><b>Private notes:</b> ${esc(q.privateNotes)}</p>` : ""}
     <div id="bookbox"></div></section>
@@ -1021,6 +1037,8 @@ function startInvoice(from){
   const b = biz();
   draft = Object.assign({customerId: "", date: today(), dueDate: addDays(today(), num(b.paymentDays) || 7), status: "unpaid", lines: [], discount: 0, notes: "", vatOn: b.vatOn, vatRate: b.vatRate, kind: "invoice"}, from ? JSON.parse(JSON.stringify(from)) : {});
   draft.kind = "invoice";
+  const dq = draft.quoteId && S.quotes[draft.quoteId];
+  if (!draft.id && dq && dq.depositPaidOn && !Object.values(S.invoices).some(i => i.quoteId === dq.id && num(i.depositPaid) > 0)) draft.depositPaid = depositOf(dq);
   if (!draft.lines.length) draft.lines.push(newLine(null));
   go("invoiceEdit");
 }
@@ -1390,6 +1408,8 @@ VIEWS.business = function(){
   <section class="panel"><h2>Quotes and follow-ups</h2><div class="fields">
     <label class="f">Follow up sent quotes after (days)<input type="number" id="b-fu" value="${esc(b.followUpDays)}"></label>
     <label class="f">Quotes valid for (days)<input type="number" id="b-valid" value="${esc(b.validDays)}"></label>
+    <label class="f">Deposit to book (% of the quote, 0 for none)<input type="number" id="b-dep" min="0" max="100" value="${esc(b.depositPct || 0)}"></label>
+    <label class="f wide">Terms and conditions (printed on every quote; leave blank for none)<textarea id="b-terms" rows="5" placeholder="e.g. Payment is due within 7 days of the work. We need access to an outside tap. Cancellations with less than 24 hours' notice may be charged.">${esc(b.terms || "")}</textarea></label>
     <label class="f wide">Note at the bottom of quotes<textarea id="b-qnote">${esc(b.quoteNote)}</textarea></label>
     <label class="f wide">Note at the bottom of invoices<textarea id="b-inote">${esc(b.invoiceNote)}</textarea></label>
     <label class="f wide">Day-before reminder message. You can use {first}, {day}, {time}, {job}, {business} and {owner}<textarea id="b-rnote">${esc(b.remindMsg)}</textarea></label>
@@ -1401,7 +1421,7 @@ VIEWS.business = function(){
     <label class="f wide">Review request message. You can use {first}, {link}, {business} and {owner}<textarea id="b-revmsg">${esc(b.reviewMsg)}</textarea></label>
   </div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn primary" data-act="saveBiz">Save details</button></div></section>
   <section class="panel"><div class="row"><h2>Services and prices</h2><span class="spacer"></span><button class="btn sm" data-act="addSvc">+ Add service</button></div>
-    <p class="hint">Price by m², by metre, per item, as a fixed price, or by property type. A minimum charge kicks in when a small job would come in under it. "Mins on site" is roughly how long the job takes, which the route planner uses to give each stop an arrival time.</p>
+    <p class="hint">Price by m², by metre, per item, as a fixed price, or by property type. Per m², metre or item services can have cheaper rates for bigger jobs. A minimum charge kicks in when a small job would come in under it. "Mins on site" is roughly how long the job takes, which the route planner uses to give each stop an arrival time.</p>
     <div id="svcs">${svcs.length ? svcs.map(svcHTML).join("") : `<div class="empty">No services yet. <button class="btn sm" data-act="starter">Load starter prices</button> and adjust them to yours.</div>`}</div>
     ${svcs.length ? `<div class="row" style="margin-top:10px"><span class="spacer"></span><button class="btn primary" data-act="saveSvcs">Save prices</button></div>` : ""}</section>
   <section class="panel"><h2>Backup</h2><p class="hint">Download everything (customers, quotes, invoices, jobs and prices) as a file you can keep, or your customer list as a spreadsheet.</p>
@@ -1419,13 +1439,14 @@ function svcHTML(s){
     <label class="f">Minimum (£)<input type="number" step="0.01" data-s="min" value="${esc(s.min || "")}" placeholder="none"></label>
     <label class="f">Mins on site<input type="number" step="5" inputmode="numeric" data-s="mins" value="${esc(s.mins || "")}" placeholder="e.g. 30"></label>
     <span id="dels-${s.id}"><button class="btn sm ghost danger" data-act="askDel" data-kind="services" data-id="${s.id}">Remove</button></span>
+    ${["m2","m","item"].includes(s.unit) ? `<div class="prop"><label class="f" style="grid-column:1/-1">Cheaper rate for bigger jobs (optional). Write "size=rate", e.g. <b>50=4, 100=3.50</b> means over 50 it's £4 each, over 100 it's £3.50 each<input type="text" data-s="tiers" value="${esc(s.tiers || "")}" placeholder="e.g. 50=4, 100=3.50"></label></div>` : ""}
     ${s.unit === "property" ? `<div class="prop">${PROPS.map(([k, v]) => `<label class="f">${v} (£)<input type="number" step="0.01" data-p="${k}" value="${esc(p[k] ?? "")}"></label>`).join("")}</div>` : ""}
   </div>`;
 }
 function readSvcs(){
   document.querySelectorAll("[data-svc]").forEach(el => {
     const s = S.services[el.dataset.svc]; if (!s) return;
-    el.querySelectorAll("[data-s]").forEach(i => { s[i.dataset.s] = i.dataset.s === "name" || i.dataset.s === "unit" ? i.value : num(i.value); });
+    el.querySelectorAll("[data-s]").forEach(i => { s[i.dataset.s] = ["name","unit","tiers"].includes(i.dataset.s) ? i.value.trim() : num(i.value); });
     const p = Object.assign({}, s.prop || {}); el.querySelectorAll("[data-p]").forEach(i => { p[i.dataset.p] = num(i.value); }); s.prop = p;
   });
 }
@@ -1472,12 +1493,16 @@ async function makePDF(kind, rec){
   const rows = [["Subtotal", gbp(t.sub)]]; if (t.disc) rows.push(["Discount", "-" + gbp(t.disc)]); if (t.vatOn) rows.push(["VAT " + t.vatRate + "%", gbp(t.vat)]);
   rows.forEach(([k, v]) => { doc.text(k, W - M - 60, y); doc.text(v, W - M, y, {align: "right"}); y += 5.5; });
   doc.setLineWidth(0.6); doc.line(W - M - 60, y - 2, W - M, y - 2); y += 4; doc.setFont("helvetica", "bold"); doc.setFontSize(13);
-  doc.text("Total", W - M - 60, y); doc.text(gbp(t.total), W - M, y, {align: "right"}); doc.setFont("helvetica", "normal"); doc.setFontSize(10); y += 10;
+  doc.text("Total", W - M - 60, y); doc.text(gbp(t.total), W - M, y, {align: "right"}); doc.setFont("helvetica", "normal"); doc.setFontSize(10); y += 7;
+  if (kind === "quote" && depositOf(rec) > 0) { doc.text("Deposit to book" + (rec.depositPaidOn ? " (paid)" : ""), W - M - 60, y); doc.text(gbp(depositOf(rec)), W - M, y, {align: "right"}); y += 6; }
+  if (kind === "invoice" && invDeposit(rec) > 0) { doc.text("Deposit paid", W - M - 60, y); doc.text("-" + gbp(invDeposit(rec)), W - M, y, {align: "right"}); y += 6; doc.setFont("helvetica", "bold"); doc.text("Left to pay", W - M - 60, y); doc.text(gbp(t.total - invDeposit(rec)), W - M, y, {align: "right"}); doc.setFont("helvetica", "normal"); y += 6; }
+  y += 3;
   const foot = [];
   foot.push(t.vatOn ? (b.vatNo ? "VAT number: " + b.vatNo : "") : "No VAT charged.");
   if (rec.notes) foot.push("", rec.notes);
   if (kind === "invoice" && (b.bankName || b.accountNo)) foot.push("", "Pay by bank transfer", b.bankName, b.sortCode ? "Sort code: " + b.sortCode : "", b.accountNo ? "Account: " + b.accountNo : "", "Reference: " + rec.number);
   foot.push("", kind === "quote" ? b.quoteNote : b.invoiceNote);
+  if (kind === "quote" && String(b.terms || "").trim()) foot.push("", "Terms and conditions", b.terms.trim());
   const lines = doc.splitTextToSize(foot.filter(v => v != null).join("\n"), W - 2 * M);
   if (y + lines.length * 4.5 > 285) { doc.addPage(); y = M; }
   doc.text(lines, M, y);
@@ -1575,6 +1600,7 @@ function readDraftTop(){
   if (g("#q-date")) draft.date = g("#q-date").value;
   if (g("#q-due")) draft.dueDate = g("#q-due").value;
   if (g("#q-discount")) draft.discount = num(g("#q-discount").value);
+  if (g("#q-deposit")) draft.deposit = g("#q-deposit").value.trim() === "" ? "" : num(g("#q-deposit").value);
   if (g("#q-notes")) draft.notes = g("#q-notes").value;
   if (g("#q-private")) draft.privateNotes = g("#q-private").value;
   if (g("#q-vat")) draft.vatOn = g("#q-vat").checked;
@@ -1606,6 +1632,8 @@ const ACTIONS = {
   },
   bookRepeat: (el, id) => { const box = $("#bookbox"); if (box) box.innerHTML = `<div class="fields" style="margin-top:10px"><label class="f">What's the job<input type="text" id="b-title" placeholder="e.g. Window clean"></label><label class="f">Price (£)<input type="number" step="0.01" id="b-price"></label></div>` + bookForm({act: "confirmRepeat", id, repeatWeeks: 4}); },
   confirmRepeat: async (el, id) => { await createJob({customerId: id, title: $("#b-title").value.trim() || "Clean", price: num($("#b-price").value)}); render(); },
+  depPaid: async (el, id) => { await put("quotes", Object.assign({}, S.quotes[id], {depositPaidOn: today()})); toast("Deposit marked as paid. It comes off the first invoice for this quote."); render(); },
+  depUnpaid: async (el, id) => { const q = Object.assign({}, S.quotes[id]); delete q.depositPaidOn; await put("quotes", q); render(); },
   toInvoice: (el, id) => { const q = S.quotes[id]; startInvoice({customerId: q.customerId, quoteId: q.id, lines: q.lines, discount: q.discount, notes: q.notes, vatOn: q.vatOn, vatRate: q.vatRate}); },
   newInvoice: () => startInvoice(),
   editInvoice: (el, id) => startInvoice(S.invoices[id]),
@@ -1652,7 +1680,7 @@ const ACTIONS = {
     const v = s => $(s) ? $(s).value : "";
     await put("settings", Object.assign({}, biz(), {id: "business", name: v("#b-name").trim(), owner: v("#b-owner").trim(), phone: v("#b-phone").trim(), email: v("#b-email").trim(), website: v("#b-website").trim(), address: v("#b-address").trim(), routeStart: v("#b-rstart").trim(),
       bankName: v("#b-bank").trim(), sortCode: v("#b-sort").trim(), accountNo: v("#b-acc").trim(), paymentDays: num(v("#b-pay")) || 7, vatOn: $("#b-vaton").checked, vatRate: num(v("#b-vatrate")) || 20, vatNo: v("#b-vatno").trim(),
-      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
+      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), depositPct: Math.min(100, Math.max(0, num(v("#b-dep")))), terms: v("#b-terms"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
     toast("Details saved");
   },
   faConnect: () => faConnect(),
