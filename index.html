@@ -73,6 +73,7 @@ main{max-width:1100px;margin:0 auto;padding-block:22px 48px;
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;min-width:0}
 .panel > h2,.panel > h3{margin-bottom:10px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+.rtab{width:100%;border-collapse:collapse;font-size:14px}.rtab th,.rtab td{padding:7px 6px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}.rtab th:first-child,.rtab td:first-child{text-align:left;white-space:normal}.rtab thead th{border-top:0;font-size:12px;color:var(--muted);font-weight:600}.rwrap{overflow-x:auto}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
 .stat .k{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600}
@@ -323,15 +324,18 @@ async function nextNumber(kind){
 }
 
 /* ---------- money ---------- */
+// Bigger-job rates, written like "50=4, 100=3.50": over 50 the whole job is £4 a unit, over 100 it's £3.50.
+function parseTiers(t){ return String(t || "").split(/[,;\n]+/).map(p => p.split(/[=:@]/)).filter(p => p.length === 2 && p[0].trim() !== "" && p[1].trim() !== "").map(([o, r]) => ({over: num(o), rate: num(String(r).replace(/[£\s]/g, ""))})).filter(t => t.over > 0 && t.rate > 0).sort((a, b) => a.over - b.over); }
+function tierRate(l, qty){ let r = num(l.rate), tier = null; parseTiers(l.tiers).forEach(t => { if (qty > t.over) { r = t.rate; tier = t; } }); return {rate: r, tier}; }
 function lineAmount(l){
-  let base = 0, qty = 0;
+  let base = 0, qty = 0, rate = num(l.rate), tier = null;
   if (l.unit === "property") base = num(l.propRate);
   else if (l.unit === "fixed") base = num(l.rate);
-  else { qty = l.unit === "item" ? num(l.measure) : measure(l.measure); base = qty * num(l.rate); }
+  else { qty = l.unit === "item" ? num(l.measure) : measure(l.measure); ({rate, tier} = tierRate(l, qty)); base = qty * rate; }
   let amount = base, minApplied = false;
   if (num(l.min) > 0 && base > 0 && base < num(l.min)){ amount = num(l.min); minApplied = true; }
   if (l.override !== "" && l.override != null && !isNaN(parseFloat(l.override))) amount = num(l.override);
-  return {qty: r2(qty), base: r2(base), amount: r2(amount), minApplied};
+  return {qty: r2(qty), base: r2(base), amount: r2(amount), minApplied, rate, tier};
 }
 function totals(doc){
   const lines = doc.lines || [];
@@ -343,6 +347,14 @@ function totals(doc){
   const vat = vatOn ? r2(net * vatRate / 100) : 0;
   return {sub, disc, net, vat, vatOn, vatRate, total: r2(net + vat)};
 }
+// Deposit to book: the amount typed on the quote, or else the Business % of the total.
+function depositOf(q){
+  if (!q) return 0;
+  if (q.deposit !== "" && q.deposit != null) return r2(Math.min(num(q.deposit), totals(q).total));
+  return r2(totals(q).total * num(biz().depositPct) / 100);
+}
+// Deposit already paid that comes off this invoice (taken once, by the first invoice made from the quote).
+const invDeposit = i => r2(num(i && i.depositPaid));
 // What the customer sees under each line. Quotes show just the service and price
 // (plus the property type), not the rate, size or minimum-charge workings.
 function docLineText(kind, l){
@@ -353,9 +365,9 @@ function lineText(l){
   const a = lineAmount(l);
   if (l.unit === "property") return PROP_LABEL[l.propType] || "";
   if (l.unit === "fixed") return "";
-  if (l.unit === "item") return a.qty + " × " + gbp(num(l.rate));
+  if (l.unit === "item") return a.qty + " × " + gbp(a.rate);
   const u = l.unit === "m2" ? "m²" : "m";
-  return a.qty + " " + u + " @ " + gbp(num(l.rate)) + "/" + u + (a.minApplied ? " (minimum charge)" : "");
+  return a.qty + " " + u + " @ " + gbp(a.rate) + "/" + u + (a.minApplied ? " (minimum charge)" : "");
 }
 
 /* ---------- derived ---------- */
@@ -419,10 +431,10 @@ const TABS = [
   ["invoices","Invoices",'<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6"/>'],
   ["business","Business",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3.6 15H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 9.7 4.4V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>']
 ];
-const TAB_OF = {importLeads: "customers", quote: "quotes", quoteEdit: "quotes", customer: "customers", customerEdit: "customers", invoice: "invoices", invoiceEdit: "invoices", job: "calendar", route: "calendar"};
+const TAB_OF = {results: "today", importLeads: "customers", quote: "quotes", quoteEdit: "quotes", customer: "customers", customerEdit: "customers", invoice: "invoices", invoiceEdit: "invoices", job: "calendar", route: "calendar"};
 function go(name, extra){
   view = Object.assign({name}, extra || {});
-  if (TABS.some(t => t[0] === name)) { try { history.replaceState(null, "", "#" + name); } catch (e) {} }
+  if (TABS.some(t => t[0] === name) || name === "results") { try { history.replaceState(null, "", "#" + name); } catch (e) {} }
   render(true); window.scrollTo(0, 0);
 }
 const EDITORS = new Set(["quoteEdit","customerEdit","invoiceEdit","job","business"]);
@@ -561,7 +573,7 @@ VIEWS.today = function(){
   const decided = qMonth.filter(q => q.status === "accepted" || q.status === "declined").length;
   return `
   <div class="head"><div><h1>${esc(greet())}${b.owner ? ", " + esc(b.owner.split(" ")[0]) : ""}</h1><p>${fmtLong(t)}</p></div>
-    <div class="row"><button class="btn" data-act="newCustomer">New customer</button><button class="btn primary" data-act="newQuote">New quote</button></div></div>
+    <div class="row"><button class="btn" data-tab="results">Results</button><button class="btn" data-act="newCustomer">New customer</button><button class="btn primary" data-act="newQuote">New quote</button></div></div>
   <div class="stats">
     <div class="stat"><div class="k">Paid this month</div><div class="v num">${gbp(paidMonth)}</div></div>
     <div class="stat"><div class="k">Owed to you</div><div class="v num">${gbp(owed)}</div><div class="s">${Object.values(S.invoices).filter(i => invStatus(i) === "overdue").length} overdue</div></div>
@@ -613,9 +625,10 @@ function plannedRow(j, d){
   return `<div class="item" data-open="job" data-id="${j.id}"><div class="main"><div class="t">${esc(c.name)} · ${esc(j.title || "Clean")} <span class="pill plan">Planned</span></div><div class="d">${fmtDate(d)}${j.time ? " " + esc(j.time) : ""} · ${esc(c.postcode || c.address || "")} · every ${j.repeatWeeks} wks · books itself when you mark the ${fmtDate(j.date)} clean done</div></div><div class="amt">${gbp(num(j.price))}</div></div>`;
 }
 function greet(){ const h = new Date().getHours(); return h < 12 ? "Morning" : h < 18 ? "Afternoon" : "Evening"; }
-function jobRow(j){
+function jobRow(j, clashDay){
   const c = cust(j.customerId);
-  return `<div class="item" data-open="job" data-id="${j.id}"><div class="main"><div class="t">${esc(c.name)} · ${esc(j.title || "Clean")}</div><div class="d">${fmtDate(j.date)}${j.time ? " " + esc(j.time) : ""} · ${esc(c.postcode || c.address || "")}${j.repeatWeeks ? " · every " + j.repeatWeeks + " wks" : ""}</div></div><div class="amt">${j.done ? '<span class="pill done">Done</span>' : gbp(num(j.price))}</div></div>`;
+  const clash = !j.done && clashesWith(j, typeof clashDay === "string" ? clashDay : j.date).length ? ' <span class="pill overdue">Clash</span>' : "";
+  return `<div class="item" data-open="job" data-id="${j.id}"><div class="main"><div class="t">${esc(c.name)} · ${esc(j.title || "Clean")}${clash}</div><div class="d">${fmtDate(j.date)}${j.time ? " " + esc(j.time) : ""} · ${esc(c.postcode || c.address || "")}${j.repeatWeeks ? " · every " + j.repeatWeeks + " wks" : ""}</div></div><div class="amt">${j.done ? '<span class="pill done">Done</span>' : gbp(num(j.price))}</div></div>`;
 }
 function quoteRow(q){
   const c = cust(q.customerId);
@@ -710,7 +723,7 @@ let draft = null;
 function newLine(svc){
   if (!svc) return {name: "", unit: "fixed", rate: 0, min: 0, measure: "", propType: "semi", propRate: 0, override: "", note: ""};
   return {serviceId: svc.id, name: svc.name, unit: svc.unit, rate: num(svc.rate), min: num(svc.min), measure: "", propType: "semi",
-    propRate: svc.unit === "property" ? num((svc.prop || {}).semi) : 0, override: "", note: ""};
+    propRate: svc.unit === "property" ? num((svc.prop || {}).semi) : 0, tiers: svc.tiers || "", override: "", note: ""};
 }
 function startQuote(customerId, from){
   draft = from ? JSON.parse(JSON.stringify(from)) : {customerId: customerId || "", date: today(), status: "draft", lines: [], discount: 0, notes: "", vatOn: biz().vatOn, vatRate: biz().vatRate};
@@ -744,6 +757,7 @@ function calcHTML(l, a){
   a = a || lineAmount(l);
   const bits = [];
   if (l.unit === "m2" || l.unit === "m" || l.unit === "item") bits.push(`Measured <b>${a.qty}${l.unit === "m2" ? " m²" : l.unit === "m" ? " m" : ""}</b>`);
+  if (a.tier) bits.push(`Over ${a.tier.over}, so <b>${gbp(a.rate)}</b> a ${l.unit === "m2" ? "m²" : l.unit === "m" ? "metre" : "item"}`);
   if (num(l.min) > 0) bits.push(`Minimum <b>${gbp(num(l.min))}</b>${a.minApplied ? " (applied)" : ""}`);
   bits.push(`Line total <b>${gbp(a.amount)}</b>`);
   return bits.join("");
@@ -772,6 +786,7 @@ VIEWS.quoteEdit = function(){
   <section class="panel"><div class="row" style="align-items:flex-start;gap:24px">
     <div class="fields" style="flex:1;min-width:240px">
       <label class="f">Discount (£)<input type="number" step="0.01" inputmode="decimal" id="q-discount" value="${esc(d.discount || "")}" placeholder="0"></label>
+      <label class="f">Deposit to book (£)<input type="number" step="0.01" inputmode="decimal" id="q-deposit" value="${esc(d.deposit != null ? d.deposit : "")}" placeholder="${num(b.depositPct) ? num(b.depositPct) + "% of total" : "none"}"></label>
       <label class="f check" style="flex-direction:row;align-self:end"><input type="checkbox" id="q-vat" ${d.vatOn ? "checked" : ""}> Add VAT at ${esc(b.vatRate)}%</label>
       <label class="f wide">Notes for the customer<textarea id="q-notes" placeholder="Access, parking, anything they should know">${esc(d.notes)}</textarea></label>
       <label class="f wide">Private notes (not on the quote)<textarea id="q-private" placeholder="e.g. heavy moss on north side, bring the surface cleaner">${esc(d.privateNotes || "")}</textarea></label>
@@ -785,7 +800,7 @@ function totalsHTML(d){
 async function saveQuote(){
   const d = draft;
   d.customerId = $("#q-customer").value; d.date = $("#q-date").value || today();
-  d.discount = num($("#q-discount").value); d.notes = $("#q-notes").value; d.privateNotes = $("#q-private").value; d.vatOn = $("#q-vat").checked; d.vatRate = num(biz().vatRate);
+  d.discount = num($("#q-discount").value); d.deposit = $("#q-deposit").value.trim() === "" ? "" : num($("#q-deposit").value); d.notes = $("#q-notes").value; d.privateNotes = $("#q-private").value; d.vatOn = $("#q-vat").checked; d.vatRate = num(biz().vatRate);
   if (!d.lines.some(l => l.name || l.serviceId)) { toast("Add at least one service."); return; }
   if (!$("#quick").hidden && $("#qc-name").value.trim()){
     d.customerId = await put("customers", {name: $("#qc-name").value.trim(), phone: $("#qc-phone").value.trim(), email: $("#qc-email").value.trim(), address: $("#qc-address").value.trim(), postcode: $("#qc-postcode").value.trim().toUpperCase(), source: $("#qc-source").value, notes: ""});
@@ -812,17 +827,19 @@ function docHTML(kind, rec){
       <div class="meta">${kind === "quote" ? "Date: " + fmtLong(rec.date) + "<br>Valid until: " + fmtLong(addDays(rec.date, num(b.validDays) || 30)) : "Issued: " + fmtLong(rec.date) + "<br>Due: " + fmtLong(rec.dueDate)}</div></div></div>
     <div class="meta" style="margin-top:14px;white-space:pre-line"><b style="color:#14222b">${kind === "quote" ? "Prepared for" : "Bill to"}</b>\n${esc([c.name, c.address, c.postcode].filter(Boolean).join("\n"))}</div>
     <table><thead><tr><th>Description</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="tot"><span>Subtotal</span><span style="text-align:right">${gbp(t.sub)}</span>${t.disc ? `<span>Discount</span><span style="text-align:right">-${gbp(t.disc)}</span>` : ""}${t.vatOn ? `<span>VAT ${t.vatRate}%</span><span style="text-align:right">${gbp(t.vat)}</span>` : ""}<span class="g">Total</span><span class="g" style="text-align:right">${gbp(t.total)}</span></div>
+    <div class="tot"><span>Subtotal</span><span style="text-align:right">${gbp(t.sub)}</span>${t.disc ? `<span>Discount</span><span style="text-align:right">-${gbp(t.disc)}</span>` : ""}${t.vatOn ? `<span>VAT ${t.vatRate}%</span><span style="text-align:right">${gbp(t.vat)}</span>` : ""}<span class="g">Total</span><span class="g" style="text-align:right">${gbp(t.total)}</span>${kind === "quote" && depositOf(rec) > 0 ? `<span>Deposit to book${rec.depositPaidOn ? " (paid)" : ""}</span><span style="text-align:right">${gbp(depositOf(rec))}</span>` : ""}${kind === "invoice" && invDeposit(rec) > 0 ? `<span>Deposit paid</span><span style="text-align:right">-${gbp(invDeposit(rec))}</span><span class="g">Left to pay</span><span class="g" style="text-align:right">${gbp(t.total - invDeposit(rec))}</span>` : ""}</div>
     <div class="foot">${t.vatOn ? (b.vatNo ? "VAT number: " + esc(b.vatNo) : "") : "No VAT charged."}</div>
     ${rec.notes ? `<div class="foot">${esc(rec.notes)}</div>` : ""}
     ${bank}
-    <div class="foot">${esc(kind === "quote" ? b.quoteNote : b.invoiceNote)}</div></div>`;
+    <div class="foot">${esc(kind === "quote" ? b.quoteNote : b.invoiceNote)}</div>
+    ${kind === "quote" && String(b.terms || "").trim() ? `<div class="foot"><b>Terms and conditions</b>\n${esc(b.terms.trim())}</div>` : ""}</div>`;
 }
 function shareText(kind, rec){
   const b = biz(), c = cust(rec.customerId), t = totals(rec), first = (c.name || "").split(" ")[0];
   const items = (rec.lines || []).map(l => "• " + l.name + " – " + gbp(lineAmount(l).amount)).join("\n");
-  if (kind === "quote") return `Hi ${first}, thanks for getting in touch with ${b.name}. Here's your quote (${rec.number}):\n\n${items}\n\nTotal: ${gbp(t.total)}${t.vatOn ? " inc. VAT" : ""}\n\nThe quote is valid for ${b.validDays} days. Just reply here to book a date.\n\n${b.owner || b.name}${b.phone ? "\n" + b.phone : ""}`;
-  return `Hi ${first}, here's your invoice ${rec.number} from ${b.name}.\n\n${items}\n\nTotal due: ${gbp(t.total)} by ${fmtLong(rec.dueDate)}.${b.accountNo ? `\n\nBank transfer to ${b.bankName}\nSort code ${b.sortCode}\nAccount ${b.accountNo}\nReference ${rec.number}` : ""}\n\nThank you!\n${b.owner || b.name}`;
+  const dep = kind === "quote" ? depositOf(rec) : 0, paidDep = kind === "invoice" ? invDeposit(rec) : 0;
+  if (kind === "quote") return `Hi ${first}, thanks for getting in touch with ${b.name}. Here's your quote (${rec.number}):\n\n${items}\n\nTotal: ${gbp(t.total)}${t.vatOn ? " inc. VAT" : ""}${dep > 0 ? `\nA deposit of ${gbp(dep)} secures your date.` : ""}\n\nThe quote is valid for ${b.validDays} days. Just reply here to book a date.\n\n${b.owner || b.name}${b.phone ? "\n" + b.phone : ""}`;
+  return `Hi ${first}, here's your invoice ${rec.number} from ${b.name}.\n\n${items}\n\n${paidDep > 0 ? `Total ${gbp(t.total)}, less your ${gbp(paidDep)} deposit.\nLeft to pay: ${gbp(t.total - paidDep)}` : `Total due: ${gbp(t.total)}`} by ${fmtLong(rec.dueDate)}.${b.accountNo ? `\n\nBank transfer to ${b.bankName}\nSort code ${b.sortCode}\nAccount ${b.accountNo}\nReference ${rec.number}` : ""}\n\nThank you!\n${b.owner || b.name}`;
 }
 function sendBar(kind, rec){
   const c = cust(rec.customerId), txt = shareText(kind, rec);
@@ -849,6 +866,7 @@ VIEWS.quote = function(){
     ${q.status === "accepted" && !inv ? `<button class="btn" data-act="toInvoice" data-id="${q.id}">Turn into invoice</button>` : ""}
     ${inv ? `<button class="btn" data-open="invoice" data-id="${inv.id}">Invoice ${esc(inv.number)} (${invStatus(inv)})</button>` : ""}
     ${q.status === "declined" ? `<button class="btn" data-act="reopen" data-id="${q.id}">Reopen</button>` : ""}
+    ${depositOf(q) > 0 && q.status !== "declined" && q.status !== "draft" ? (q.depositPaidOn ? `<span class="pill paid">Deposit ${gbp(depositOf(q))} paid ${fmtDate(q.depositPaidOn)}</span><button class="btn sm ghost" data-act="depUnpaid" data-id="${q.id}">Undo</button>` : `<button class="btn" data-act="depPaid" data-id="${q.id}">Deposit ${gbp(depositOf(q))} paid</button>`) : ""}
     <span class="spacer"></span><span id="delq"><button class="btn sm ghost danger" data-act="askDel" data-kind="quotes" data-id="${q.id}">Delete</button></span></div>
     ${q.privateNotes ? `<p class="hint" style="margin-top:10px"><b>Private notes:</b> ${esc(q.privateNotes)}</p>` : ""}
     <div id="bookbox"></div></section>
@@ -1020,6 +1038,8 @@ function startInvoice(from){
   const b = biz();
   draft = Object.assign({customerId: "", date: today(), dueDate: addDays(today(), num(b.paymentDays) || 7), status: "unpaid", lines: [], discount: 0, notes: "", vatOn: b.vatOn, vatRate: b.vatRate, kind: "invoice"}, from ? JSON.parse(JSON.stringify(from)) : {});
   draft.kind = "invoice";
+  const dq = draft.quoteId && S.quotes[draft.quoteId];
+  if (!draft.id && dq && dq.depositPaidOn && !Object.values(S.invoices).some(i => i.quoteId === dq.id && num(i.depositPaid) > 0)) draft.depositPaid = depositOf(dq);
   if (!draft.lines.length) draft.lines.push(newLine(null));
   go("invoiceEdit");
 }
@@ -1057,6 +1077,97 @@ async function saveInvoice(){
   if (fa().token && fa().autoSend && !S.invoices[id].freeagentUrl) faSend(id, true);
 }
 
+/* clash warnings: two jobs on the same day whose times overlap (start time + hours on site).
+   Planned repeat visits count too. Jobs with no start time, or already done, are left out. */
+const toMin = t => { const [h, m] = String(t || "").split(":").map(Number); return isNaN(h) ? null : h * 60 + (m || 0); };
+function jobsOnDay(d){ return Object.values(S.jobs).filter(j => j.date === d).concat(plannedOn(d)); }
+function clashesWith(j, d){
+  const a = toMin(j.time); if (a == null || j.done || !d) return [];
+  const aEnd = a + Math.max(15, Math.round(num(j.hours || 2) * 60));
+  return jobsOnDay(d).filter(o => o.id !== j.id && !o.done).filter(o => { const b = toMin(o.time); if (b == null) return false; const bEnd = b + Math.max(15, Math.round(num(o.hours || 2) * 60)); return a < bEnd && b < aEnd; });
+}
+const dayHasClash = d => jobsOnDay(d).some(j => clashesWith(j, d).length);
+function clashHTML(j){
+  const hits = clashesWith(j, j.date); if (!hits.length) return "";
+  return `<div class="banner" style="margin-top:12px"><b>Clash:</b> this overlaps ${hits.map(o => esc(cust(o.customerId).name) + " (" + esc(o.time) + ", " + num(o.hours || 2) + " hr" + (o.date !== j.date ? ", planned repeat" : "") + ")").join(" and ")}. You can still save it.</div>`;
+}
+
+/* results: where work comes from, where it is, what pays, and the driving it takes */
+let resPeriod = "month";
+const RES_PERIODS = [["month","This month"],["3m","Last 3 months"],["year","This year"],["12m","Last 12 months"],["all","All time"]];
+function resFrom(){
+  const t = today();
+  return {month: t.slice(0, 7) + "-01", "3m": addDays(t, -91), year: t.slice(0, 4) + "-01-01", "12m": addDays(t, -365), all: "0000"}[resPeriod];
+}
+const inRes = d => !!d && String(d).slice(0, 10) >= resFrom() && String(d).slice(0, 10) <= today();
+const areaOf = c => (custPc(c).split(" ")[0]) || "No postcode";
+function resTable(head, rows, empty){
+  if (!rows.length) return `<div class="empty">${empty}</div>`;
+  return `<div class="rwrap"><table class="rtab"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td>${i ? v : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+// Driving for done jobs: each day from home, through the stops in order, and back.
+let resGeoKey = "";
+function resMiles(jobs){
+  const home = pcOf(routeStart()), back = biz().routeReturn !== false;
+  const days = {}; jobs.forEach(j => (days[j.date] = days[j.date] || []).push(j));
+  const pcs = [home].concat(jobs.map(j => custPc(cust(j.customerId)))).filter(Boolean);
+  const need = pcs.filter(p => !(p in GEO));
+  if (need.length){ const key = [...new Set(need)].join("|"); if (resGeoKey !== key){ resGeoKey = key; geocode(need).then(() => { if (view.name === "results") render(); }).catch(() => {}); } return null; }
+  let total = 0;
+  Object.values(days).forEach(list => {
+    list.sort((a, b) => (num(a.stop) || 999) - (num(b.stop) || 999) || (a.time || "").localeCompare(b.time || ""));
+    let at = home ? GEO[home] : null;
+    list.forEach(j => { const g = GEO[custPc(cust(j.customerId))]; if (g && at) total += miles(at, g) * ROAD; if (g) at = g; });
+    if (back && home && at && GEO[home]) total += miles(at, GEO[home]) * ROAD;
+  });
+  return {miles: Math.round(total), days: Object.keys(days).length};
+}
+VIEWS.results = function(){
+  const b = biz(), perMile = b.costPerMile != null && b.costPerMile !== "" ? num(b.costPerMile) : 0.45;
+  const paid = Object.values(S.invoices).filter(i => i.status === "paid" && inRes(i.paidOn));
+  const money = paid.reduce((s, i) => s + totals(i).total, 0);
+  const vat = paid.reduce((s, i) => s + totals(i).vat, 0);
+  const done = Object.values(S.jobs).filter(j => j.done && inRes(j.doneOn || j.date));
+  const quotes = Object.values(S.quotes).filter(q => inRes(q.date) && q.status !== "draft");
+  const leads = Object.values(S.customers).filter(c => inRes(c.leadDate || c.createdAt));
+  const m = resMiles(done);
+  const driveCost = m ? m.miles * perMile : 0;
+  const pct = (a, n) => n ? Math.round(a / n * 100) + "%" : "–";
+  // By source
+  const src = {};
+  const sOf = c => (c && c.source) || "Not set";
+  const sRow = k => src[k] = src[k] || {leads: 0, quoted: 0, won: 0, money: 0};
+  leads.forEach(c => sRow(sOf(c)).leads++);
+  quotes.forEach(q => { const r = sRow(sOf(S.customers[q.customerId])); r.quoted++; if (q.status === "accepted") r.won++; });
+  paid.forEach(i => sRow(sOf(S.customers[i.customerId])).money += totals(i).total);
+  const srcRows = Object.entries(src).sort((a, b) => b[1].money - a[1].money || b[1].leads - a[1].leads).map(([k, r]) => [k, r.leads, r.quoted, pct(r.won, r.quoted), gbp(r.money)]);
+  // By area (postcode district)
+  const area = {};
+  done.forEach(j => { const k = areaOf(cust(j.customerId)); (area[k] = area[k] || {jobs: 0, money: 0}).jobs++; });
+  paid.forEach(i => { const k = areaOf(cust(i.customerId)); (area[k] = area[k] || {jobs: 0, money: 0}).money += totals(i).total; });
+  const areaRows = Object.entries(area).sort((a, b) => b[1].money - a[1].money).map(([k, r]) => [k, r.jobs, gbp(r.money), r.jobs ? gbp(r.money / r.jobs) : "–"]);
+  // By job type (each line on paid invoices; discounts left out)
+  const type = {};
+  paid.forEach(i => (i.lines || []).forEach(l => { const k = (l.serviceId && S.services[l.serviceId] && S.services[l.serviceId].name) || l.name || "Other"; const r = type[k] = type[k] || {n: 0, money: 0}; r.n++; r.money += lineAmount(l).amount; }));
+  const typeRows = Object.entries(type).sort((a, b) => b[1].money - a[1].money).map(([k, r]) => [k, r.n, gbp(r.money), gbp(r.money / r.n)]);
+  return `<div class="head"><div><h1>Results</h1><p>Money in, where it came from, and the driving it took</p></div>
+    <div class="row"><select id="res-period" aria-label="Period">${RES_PERIODS.map(([k, l]) => `<option value="${k}" ${resPeriod === k ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+  <div class="stats">
+    <div class="stat"><div class="k">Money in</div><div class="v num">${gbp(money)}</div><div class="s">${paid.length} invoice${paid.length === 1 ? "" : "s"} paid${vat ? ", " + gbp(vat) + " of it VAT" : ""}</div></div>
+    <div class="stat"><div class="k">Jobs done</div><div class="v num">${done.length}</div><div class="s">${m ? m.days + " working day" + (m.days === 1 ? "" : "s") : ""}</div></div>
+    <div class="stat"><div class="k">Driving</div><div class="v num">${m ? m.miles.toLocaleString("en-GB") + " mi" : "…"}</div><div class="s">${m ? "about " + gbp(driveCost) + " at " + gbp(perMile) + "/mile" : "Looking up postcodes"}</div></div>
+    <div class="stat"><div class="k">Left after driving</div><div class="v num">${m ? gbp(money - vat - driveCost) : "…"}</div><div class="s">Money in, less VAT and driving</div></div>
+  </div>
+  <section class="panel"><h2>Where your work comes from</h2><p class="hint">From "How they found you" on each customer. Leads are customers added in this period.</p>
+    ${resTable(["Source", "Leads", "Quoted", "Won", "Paid"], srcRows, "Nothing in this period yet.")}</section>
+  <section class="panel"><h2>By area</h2><p class="hint">Postcode district of each customer. Jobs are cleans marked done in this period.</p>
+    ${resTable(["Area", "Jobs", "Paid", "Per job"], areaRows, "Nothing in this period yet.")}</section>
+  <section class="panel"><h2>By job type</h2><p class="hint">Each service on invoices paid in this period, before any discount.</p>
+    ${resTable(["Service", "Times", "Paid", "Average"], typeRows, "No paid invoices in this period yet.")}</section>
+  <section class="panel"><h2>Driving cost</h2><p class="hint">Miles are rough: straight-line distance between postcodes, plus 30% for roads, from your route start and back each day. Change the cost per mile to what your van really costs (HMRC's rate is 45p).</p>
+    <div class="row" style="margin-top:8px"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Cost per mile (£)<input type="number" step="0.01" id="res-cpm" value="${esc(perMile)}" style="width:90px"></label><button class="btn sm" data-act="saveCpm">Save</button></div></section>`;
+};
+
 /* calendar */
 let calMonth = today().slice(0, 7), calSel = today();
 function eventsOn(d){
@@ -1076,14 +1187,14 @@ VIEWS.calendar = function(){
     const d = new Date(start); d.setDate(start.getDate() + k); const s = iso(d);
     if (k >= 35 && d.getMonth() !== m - 1) break;
     const ev = eventsOn(s);
-    cells.push(`<button class="day ${d.getMonth() !== m - 1 ? "out" : ""} ${s === today() ? "today" : ""} ${s === calSel ? "sel" : ""}" data-day="${s}" aria-label="${fmtLong(s)}, ${ev.length} items"><span class="dn">${d.getDate()}</span>${ev.slice(0, 3).map(e => `<span class="ev ${e.cls}" ${e.done ? 'style="text-decoration:line-through;opacity:.6"' : ""}>${esc(e.label)}</span>`).join("")}${ev.length > 3 ? `<span class="dn">+${ev.length - 3}</span>` : ""}</button>`);
+    cells.push(`<button class="day ${d.getMonth() !== m - 1 ? "out" : ""} ${s === today() ? "today" : ""} ${s === calSel ? "sel" : ""}" data-day="${s}" aria-label="${fmtLong(s)}, ${ev.length} items"><span class="dn">${d.getDate()}${dayHasClash(s) ? ' <span style="color:var(--bad)" title="Jobs overlap">⚠</span>' : ""}</span>${ev.slice(0, 3).map(e => `<span class="ev ${e.cls}" ${e.done ? 'style="text-decoration:line-through;opacity:.6"' : ""}>${esc(e.label)}</span>`).join("")}${ev.length > 3 ? `<span class="dn">+${ev.length - 3}</span>` : ""}</button>`);
   }
   const sel = eventsOn(calSel);
   return `<div class="head"><div><h1>${first.toLocaleDateString("en-GB", {month: "long", year: "numeric"})}</h1><p>Jobs, quote follow-ups and invoice due dates</p></div>
     <div class="row"><button class="btn" data-cal="-1" aria-label="Previous month">‹</button><button class="btn" data-cal="0">Today</button><button class="btn" data-cal="1" aria-label="Next month">›</button><button class="btn primary" data-act="newJob">Book a job</button></div></div>
   <section class="panel"><div class="cal">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => `<div class="dow">${d}</div>`).join("")}${cells.join("")}</div>
     <div class="row hint" style="margin-top:10px"><span class="pill job">Job</span><span class="pill plan">Planned repeat</span><span class="pill due">Follow-up</span><span class="pill overdue">Invoice due</span></div></section>
-  <section class="panel"><div class="row"><h3>${fmtLong(calSel)}</h3><span class="spacer"></span>${sel.some(e => e.open === "job" && !e.planned) ? `<button class="btn sm" data-act="route" data-date="${calSel}">Plan route</button>` : ""}</div><div class="list">${sel.length ? sel.map(e => e.planned ? plannedRow(S.jobs[e.id], calSel) : e.open === "job" ? jobRow(S.jobs[e.id]) : `<div class="item" data-open="${e.open}" data-id="${e.id}"><div class="main"><div class="t">${esc(e.label)}</div></div><span class="pill ${e.cls === "fu" ? "due" : "overdue"}">${e.cls === "fu" ? "Follow-up" : "Invoice"}</span></div>`).join("") : `<div class="empty">Nothing on this day.</div>`}</div></section>`;
+  <section class="panel"><div class="row"><h3>${fmtLong(calSel)}</h3><span class="spacer"></span>${sel.some(e => e.open === "job" && !e.planned) ? `<button class="btn sm" data-act="route" data-date="${calSel}">Plan route</button>` : ""}</div><div class="list">${sel.length ? sel.map(e => e.planned ? plannedRow(S.jobs[e.id], calSel) : e.open === "job" ? jobRow(S.jobs[e.id], calSel) : `<div class="item" data-open="${e.open}" data-id="${e.id}"><div class="main"><div class="t">${esc(e.label)}</div></div><span class="pill ${e.cls === "fu" ? "due" : "overdue"}">${e.cls === "fu" ? "Follow-up" : "Invoice"}</span></div>`).join("") : `<div class="empty">Nothing on this day.</div>`}</div></section>`;
 };
 let jdraft = null;
 VIEWS.job = function(){
@@ -1101,6 +1212,7 @@ VIEWS.job = function(){
     <label class="f">Hours on site<input type="number" step="0.5" id="j-hours" value="${esc(j.hours)}"></label>
     <label class="f">Repeat<select id="j-repeat">${[[0,"One-off"],[4,"Every 4 weeks"],[6,"Every 6 weeks"],[8,"Every 8 weeks"],[12,"Every 3 months"],[26,"Every 6 months"],[52,"Once a year"]].map(([v, l]) => `<option value="${v}" ${num(j.repeatWeeks) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f wide">Job notes<textarea id="j-notes">${esc(j.notes)}</textarea></label></div>
+    <div id="j-clash">${clashHTML(j)}</div>
     ${c ? `<p class="hint" style="margin-top:10px">${esc([c.address, c.postcode].filter(Boolean).join(", "))} ${phoneLink(c.phone)}</p>` : ""}</section>
   ${isNew ? "" : `<section class="panel"><div class="row">
     ${j.done ? `<span class="pill done">Done</span><button class="btn sm" data-act="undoJob">Not done</button>` : `<button class="btn primary" data-act="doneJob">Mark done${num(j.repeatWeeks) ? " and book next" : ""}</button>`}
@@ -1373,6 +1485,8 @@ VIEWS.business = function(){
   <section class="panel"><h2>Quotes and follow-ups</h2><div class="fields">
     <label class="f">Follow up sent quotes after (days)<input type="number" id="b-fu" value="${esc(b.followUpDays)}"></label>
     <label class="f">Quotes valid for (days)<input type="number" id="b-valid" value="${esc(b.validDays)}"></label>
+    <label class="f">Deposit to book (% of the quote, 0 for none)<input type="number" id="b-dep" min="0" max="100" value="${esc(b.depositPct || 0)}"></label>
+    <label class="f wide">Terms and conditions (printed on every quote; leave blank for none)<textarea id="b-terms" rows="5" placeholder="e.g. Payment is due within 7 days of the work. We need access to an outside tap. Cancellations with less than 24 hours' notice may be charged.">${esc(b.terms || "")}</textarea></label>
     <label class="f wide">Note at the bottom of quotes<textarea id="b-qnote">${esc(b.quoteNote)}</textarea></label>
     <label class="f wide">Note at the bottom of invoices<textarea id="b-inote">${esc(b.invoiceNote)}</textarea></label>
     <label class="f wide">Day-before reminder message. You can use {first}, {day}, {time}, {job}, {business} and {owner}<textarea id="b-rnote">${esc(b.remindMsg)}</textarea></label>
@@ -1384,7 +1498,7 @@ VIEWS.business = function(){
     <label class="f wide">Review request message. You can use {first}, {link}, {business} and {owner}<textarea id="b-revmsg">${esc(b.reviewMsg)}</textarea></label>
   </div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn primary" data-act="saveBiz">Save details</button></div></section>
   <section class="panel"><div class="row"><h2>Services and prices</h2><span class="spacer"></span><button class="btn sm" data-act="addSvc">+ Add service</button></div>
-    <p class="hint">Price by m², by metre, per item, as a fixed price, or by property type. A minimum charge kicks in when a small job would come in under it. "Mins on site" is roughly how long the job takes, which the route planner uses to give each stop an arrival time.</p>
+    <p class="hint">Price by m², by metre, per item, as a fixed price, or by property type. Per m², metre or item services can have cheaper rates for bigger jobs. A minimum charge kicks in when a small job would come in under it. "Mins on site" is roughly how long the job takes, which the route planner uses to give each stop an arrival time.</p>
     <div id="svcs">${svcs.length ? svcs.map(svcHTML).join("") : `<div class="empty">No services yet. <button class="btn sm" data-act="starter">Load starter prices</button> and adjust them to yours.</div>`}</div>
     ${svcs.length ? `<div class="row" style="margin-top:10px"><span class="spacer"></span><button class="btn primary" data-act="saveSvcs">Save prices</button></div>` : ""}</section>
   <section class="panel"><h2>Backup</h2><p class="hint">Download everything (customers, quotes, invoices, jobs and prices) as a file you can keep, or your customer list as a spreadsheet.</p>
@@ -1402,13 +1516,14 @@ function svcHTML(s){
     <label class="f">Minimum (£)<input type="number" step="0.01" data-s="min" value="${esc(s.min || "")}" placeholder="none"></label>
     <label class="f">Mins on site<input type="number" step="5" inputmode="numeric" data-s="mins" value="${esc(s.mins || "")}" placeholder="e.g. 30"></label>
     <span id="dels-${s.id}"><button class="btn sm ghost danger" data-act="askDel" data-kind="services" data-id="${s.id}">Remove</button></span>
+    ${["m2","m","item"].includes(s.unit) ? `<div class="prop"><label class="f" style="grid-column:1/-1">Cheaper rate for bigger jobs (optional). Write "size=rate", e.g. <b>50=4, 100=3.50</b> means over 50 it's £4 each, over 100 it's £3.50 each<input type="text" data-s="tiers" value="${esc(s.tiers || "")}" placeholder="e.g. 50=4, 100=3.50"></label></div>` : ""}
     ${s.unit === "property" ? `<div class="prop">${PROPS.map(([k, v]) => `<label class="f">${v} (£)<input type="number" step="0.01" data-p="${k}" value="${esc(p[k] ?? "")}"></label>`).join("")}</div>` : ""}
   </div>`;
 }
 function readSvcs(){
   document.querySelectorAll("[data-svc]").forEach(el => {
     const s = S.services[el.dataset.svc]; if (!s) return;
-    el.querySelectorAll("[data-s]").forEach(i => { s[i.dataset.s] = i.dataset.s === "name" || i.dataset.s === "unit" ? i.value : num(i.value); });
+    el.querySelectorAll("[data-s]").forEach(i => { s[i.dataset.s] = ["name","unit","tiers"].includes(i.dataset.s) ? i.value.trim() : num(i.value); });
     const p = Object.assign({}, s.prop || {}); el.querySelectorAll("[data-p]").forEach(i => { p[i.dataset.p] = num(i.value); }); s.prop = p;
   });
 }
@@ -1455,12 +1570,16 @@ async function makePDF(kind, rec){
   const rows = [["Subtotal", gbp(t.sub)]]; if (t.disc) rows.push(["Discount", "-" + gbp(t.disc)]); if (t.vatOn) rows.push(["VAT " + t.vatRate + "%", gbp(t.vat)]);
   rows.forEach(([k, v]) => { doc.text(k, W - M - 60, y); doc.text(v, W - M, y, {align: "right"}); y += 5.5; });
   doc.setLineWidth(0.6); doc.line(W - M - 60, y - 2, W - M, y - 2); y += 4; doc.setFont("helvetica", "bold"); doc.setFontSize(13);
-  doc.text("Total", W - M - 60, y); doc.text(gbp(t.total), W - M, y, {align: "right"}); doc.setFont("helvetica", "normal"); doc.setFontSize(10); y += 10;
+  doc.text("Total", W - M - 60, y); doc.text(gbp(t.total), W - M, y, {align: "right"}); doc.setFont("helvetica", "normal"); doc.setFontSize(10); y += 7;
+  if (kind === "quote" && depositOf(rec) > 0) { doc.text("Deposit to book" + (rec.depositPaidOn ? " (paid)" : ""), W - M - 60, y); doc.text(gbp(depositOf(rec)), W - M, y, {align: "right"}); y += 6; }
+  if (kind === "invoice" && invDeposit(rec) > 0) { doc.text("Deposit paid", W - M - 60, y); doc.text("-" + gbp(invDeposit(rec)), W - M, y, {align: "right"}); y += 6; doc.setFont("helvetica", "bold"); doc.text("Left to pay", W - M - 60, y); doc.text(gbp(t.total - invDeposit(rec)), W - M, y, {align: "right"}); doc.setFont("helvetica", "normal"); y += 6; }
+  y += 3;
   const foot = [];
   foot.push(t.vatOn ? (b.vatNo ? "VAT number: " + b.vatNo : "") : "No VAT charged.");
   if (rec.notes) foot.push("", rec.notes);
   if (kind === "invoice" && (b.bankName || b.accountNo)) foot.push("", "Pay by bank transfer", b.bankName, b.sortCode ? "Sort code: " + b.sortCode : "", b.accountNo ? "Account: " + b.accountNo : "", "Reference: " + rec.number);
   foot.push("", kind === "quote" ? b.quoteNote : b.invoiceNote);
+  if (kind === "quote" && String(b.terms || "").trim()) foot.push("", "Terms and conditions", b.terms.trim());
   const lines = doc.splitTextToSize(foot.filter(v => v != null).join("\n"), W - 2 * M);
   if (y + lines.length * 4.5 > 285) { doc.addPage(); y = M; }
   doc.text(lines, M, y);
@@ -1511,12 +1630,14 @@ document.addEventListener("input", ev => {
   if (t.dataset.l != null && draft && t.dataset.k !== "serviceId" && t.dataset.k !== "propType") {
     const l = draft.lines[+t.dataset.l]; l[t.dataset.k] = t.value; $("#calc" + t.dataset.l).innerHTML = calcHTML(l); $("#q-totals").innerHTML = totalsHTML(draft); return;
   }
+  if (["j-date","j-time","j-hours"].includes(t.id) && jdraft && $("#j-clash")) { readJobForm(); $("#j-clash").innerHTML = clashHTML(jdraft); return; }
   if ((t.id === "q-discount") && draft) { draft.discount = num(t.value); $("#q-totals").innerHTML = totalsHTML(draft); }
 });
 document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.eston) { const id = t.dataset.eston; const e = est.sel[id] = est.sel[id] || {}; e.on = t.checked; estRefresh(id); if (t.checked) { const box = $(`[data-est="${id}"]`); if (box && !box.value) box.focus(); } return; }
   if (t.id === "est-prop") { est.prop = t.value; render(); return; }
+  if (t.id === "res-period") { resPeriod = t.value; render(); return; }
   if (t.id === "r-date" && t.value) { routeDate = t.value; render(); return; }
   if (t.id === "r-time" && t.value) { put("settings", Object.assign({}, biz(), {id: "business", routeTime: t.value})).then(() => render()); return; }
   if (t.id === "r-home") { put("settings", Object.assign({}, biz(), {id: "business", routeReturn: t.checked})).then(() => render()); return; }
@@ -1557,6 +1678,7 @@ function readDraftTop(){
   if (g("#q-date")) draft.date = g("#q-date").value;
   if (g("#q-due")) draft.dueDate = g("#q-due").value;
   if (g("#q-discount")) draft.discount = num(g("#q-discount").value);
+  if (g("#q-deposit")) draft.deposit = g("#q-deposit").value.trim() === "" ? "" : num(g("#q-deposit").value);
   if (g("#q-notes")) draft.notes = g("#q-notes").value;
   if (g("#q-private")) draft.privateNotes = g("#q-private").value;
   if (g("#q-vat")) draft.vatOn = g("#q-vat").checked;
@@ -1588,6 +1710,9 @@ const ACTIONS = {
   },
   bookRepeat: (el, id) => { const box = $("#bookbox"); if (box) box.innerHTML = `<div class="fields" style="margin-top:10px"><label class="f">What's the job<input type="text" id="b-title" placeholder="e.g. Window clean"></label><label class="f">Price (£)<input type="number" step="0.01" id="b-price"></label></div>` + bookForm({act: "confirmRepeat", id, repeatWeeks: 4}); },
   confirmRepeat: async (el, id) => { await createJob({customerId: id, title: $("#b-title").value.trim() || "Clean", price: num($("#b-price").value)}); render(); },
+  saveCpm: async () => { await put("settings", Object.assign({}, biz(), {id: "business", costPerMile: num($("#res-cpm").value)})); toast("Cost per mile saved"); render(); },
+  depPaid: async (el, id) => { await put("quotes", Object.assign({}, S.quotes[id], {depositPaidOn: today()})); toast("Deposit marked as paid. It comes off the first invoice for this quote."); render(); },
+  depUnpaid: async (el, id) => { const q = Object.assign({}, S.quotes[id]); delete q.depositPaidOn; await put("quotes", q); render(); },
   toInvoice: (el, id) => { const q = S.quotes[id]; startInvoice({customerId: q.customerId, quoteId: q.id, lines: q.lines, discount: q.discount, notes: q.notes, vatOn: q.vatOn, vatRate: q.vatRate}); },
   newInvoice: () => startInvoice(),
   editInvoice: (el, id) => startInvoice(S.invoices[id]),
@@ -1612,7 +1737,7 @@ const ACTIONS = {
   routeMove: async (el, id) => { const list = routeJobs(routeDate), i = list.findIndex(j => j.id === id), k = i + Number(el.dataset.dir); if (i < 0 || k < 0 || k >= list.length) return; [list[i], list[k]] = [list[k], list[i]]; await saveStops(list); render(); },
   newJob: () => { jdraft = {customerId: "", title: "", price: "", date: view.name === "calendar" ? calSel : addDays(today(), 1), time: "09:00", hours: 2, repeatWeeks: 0, notes: "", done: false}; go("job"); },
   cancelJob: () => { jdraft = null; go("calendar"); },
-  saveJob: async () => { readJobForm(); if (!jdraft.customerId) { toast("Choose a customer first."); return; } const id = await put("jobs", jdraft); jdraft = Object.assign({}, S.jobs[id]); toast("Job saved for " + fmtDate(jdraft.date)); calSel = jdraft.date; calMonth = jdraft.date.slice(0, 7); go("calendar"); },
+  saveJob: async () => { readJobForm(); if (!jdraft.customerId) { toast("Choose a customer first."); return; } const id = await put("jobs", jdraft); jdraft = Object.assign({}, S.jobs[id]); const cl = clashesWith(jdraft, jdraft.date); toast("Job saved for " + fmtDate(jdraft.date) + (cl.length ? ". Heads up, it clashes with " + cust(cl[0].customerId).name : "")); calSel = jdraft.date; calMonth = jdraft.date.slice(0, 7); go("calendar"); },
   doneJob: async () => {
     readJobForm(); const j = Object.assign({}, jdraft, {done: true, doneOn: today()}); await put("jobs", j);
     const booked = num(j.repeatWeeks) && Object.values(S.jobs).find(o => sameRound(o, j) && !o.done && o.date > j.date);
@@ -1634,7 +1759,7 @@ const ACTIONS = {
     const v = s => $(s) ? $(s).value : "";
     await put("settings", Object.assign({}, biz(), {id: "business", name: v("#b-name").trim(), owner: v("#b-owner").trim(), phone: v("#b-phone").trim(), email: v("#b-email").trim(), website: v("#b-website").trim(), address: v("#b-address").trim(), routeStart: v("#b-rstart").trim(),
       bankName: v("#b-bank").trim(), sortCode: v("#b-sort").trim(), accountNo: v("#b-acc").trim(), paymentDays: num(v("#b-pay")) || 7, vatOn: $("#b-vaton").checked, vatRate: num(v("#b-vatrate")) || 20, vatNo: v("#b-vatno").trim(),
-      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
+      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), depositPct: Math.min(100, Math.max(0, num(v("#b-dep")))), terms: v("#b-terms"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
     toast("Details saved");
   },
   faConnect: () => faConnect(),
@@ -1677,7 +1802,7 @@ const ACTIONS = {
 /* ---------- boot ---------- */
 window.addEventListener("online", () => connected && render()); window.addEventListener("offline", () => connected && render());
 const h = (location.hash || "").slice(1);
-if (TABS.some(t => t[0] === h)) view = {name: h};
+if (TABS.some(t => t[0] === h) || h === "results") view = {name: h};
 renderTabs();
 initStore();
 })();
