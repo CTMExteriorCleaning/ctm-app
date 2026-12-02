@@ -1078,14 +1078,15 @@ async function saveInvoice(){
   if (fa().token && fa().autoSend && !S.invoices[id].freeagentUrl) faSend(id, true);
 }
 
-/* clash warnings: two jobs on the same day whose times overlap (start time + hours on site).
-   Planned repeat visits count too. Jobs with no start time, or already done, are left out. */
+/* clash warnings: two one-off jobs on the same day whose times overlap (start time + hours on site).
+   Repeating (round) jobs and their planned visits are left out. Jobs with no start time, or already done, are left out. */
 const toMin = t => { const [h, m] = String(t || "").split(":").map(Number); return isNaN(h) ? null : h * 60 + (m || 0); };
 function jobsOnDay(d){ return Object.values(S.jobs).filter(j => j.date === d).concat(plannedOn(d)); }
 function clashesWith(j, d){
-  const a = toMin(j.time); if (a == null || j.done || !d) return [];
+  // Round jobs (anything that repeats) never count: they often all sit at the same start time.
+  const a = toMin(j.time); if (a == null || j.done || !d || num(j.repeatWeeks)) return [];
   const aEnd = a + Math.max(15, Math.round(num(j.hours || 2) * 60));
-  return jobsOnDay(d).filter(o => o.id !== j.id && !o.done).filter(o => { const b = toMin(o.time); if (b == null) return false; const bEnd = b + Math.max(15, Math.round(num(o.hours || 2) * 60)); return a < bEnd && b < aEnd; });
+  return jobsOnDay(d).filter(o => o.id !== j.id && !o.done && !num(o.repeatWeeks)).filter(o => { const b = toMin(o.time); if (b == null) return false; const bEnd = b + Math.max(15, Math.round(num(o.hours || 2) * 60)); return a < bEnd && b < aEnd; });
 }
 const dayHasClash = d => jobsOnDay(d).some(j => clashesWith(j, d).length);
 function clashHTML(j){
