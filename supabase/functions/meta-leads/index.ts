@@ -9,8 +9,10 @@
 // Secrets (supabase secrets set ...): OWNER_USER_ID, META_VERIFY_TOKEN,
 // META_APP_SECRET, META_PAGE_TOKEN, LEADS_SECRET.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided automatically.
+// Once the lead bot is set up (see lead-bot), each new lead also gets an instant text.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { later, startLead } from "../_shared/bot.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"));
@@ -70,6 +72,8 @@ async function save(customer: ReturnType<typeof toCustomer>) {
     { onConflict: "user_id,col,id", ignoreDuplicates: true },
   );
   if (error) throw error;
+  // Text the new lead straight away (does nothing if the bot is paused or not set up).
+  if (Deno.env.get("TWILIO_ACCOUNT_SID")) later(startLead(Object.assign({ id }, customer), customer.source));
 }
 
 async function validSignature(req: Request, body: string) {

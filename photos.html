@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Send your photos</title>
+<script src="config.js"></script>
+<style>
+:root{--bg:#eef2f3;--surface:#fff;--line:#d5dde1;--fg:#14222b;--muted:#5b6b75;--accent:#0a6a94;--ok:#1f7a4d;--bad:#b3261e;--stripe:#f2c400;--bar:#14222b}
+@media (prefers-color-scheme:dark){:root{--bg:#0f171c;--surface:#16222a;--line:#2a3b46;--fg:#e4ecf0;--muted:#97a8b2;--accent:#4fb3de;--ok:#5cc98f;--bad:#f2817a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:var(--bar);color:#eef2f3;padding:14px 18px;border-bottom:4px solid var(--stripe);font-weight:700;font-size:19px;letter-spacing:.02em}
+main{max-width:520px;margin:0 auto;padding:22px 18px 40px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:24px;margin:0;line-height:1.2}
+p{margin:0;color:var(--muted)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.pick{display:flex;align-items:center;justify-content:center;border:2px dashed var(--line);border-radius:10px;padding:26px 12px;font-weight:600;cursor:pointer;text-align:center}
+.pick input{display:none}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:8px}
+.thumbs img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:12px 16px;background:var(--accent);color:#fff;cursor:pointer}
+button[disabled]{opacity:.5;cursor:not-allowed}
+.msg{font-weight:600}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<header id="biz">Exterior cleaning</header>
+<main>
+  <div><h1 id="hi">Send us your photos</h1><p>A few photos of the area you'd like cleaned (driveway, patio, gutters, render or roof) help us give you an accurate price.</p></div>
+  <section class="panel" id="box">
+    <label class="pick">Tap to choose or take photos<input type="file" id="file" accept="image/*" multiple></label>
+    <div class="thumbs" id="thumbs"></div>
+    <button id="send" disabled>Send photos</button>
+    <div class="msg" id="msg" role="status"></div>
+  </section>
+</main>
+<script>
+(function(){
+  "use strict";
+  const $ = s => document.querySelector(s);
+  const token = (location.hash || "").slice(1);
+  const api = ((window.CTM_CONFIG || {}).supabaseUrl || "") + "/functions/v1/lead-bot/photos?t=" + encodeURIComponent(token);
+  let files = [];
+  const say = (t, cls) => { $("#msg").textContent = t; $("#msg").className = "msg " + (cls || ""); };
+
+  fetch(api).then(r => r.json()).then(j => {
+    if (j.error) { say(j.error, "bad"); $("#file").disabled = true; return; }
+    if (j.business) { $("#biz").textContent = j.business; document.title = "Send your photos to " + j.business; }
+    if (j.name) $("#hi").textContent = "Hi " + j.name + ", send us your photos";
+  }).catch(() => say("We couldn't open this link. Check your signal and try again.", "bad"));
+
+  // Shrink each photo to at most 1600px as a JPEG: quicker on mobile data, and works for iPhone HEIC photos.
+  function shrink(file){
+    return new Promise(resolve => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+        const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(b => resolve(b), "image/jpeg", 0.85);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+      img.src = url;
+    });
+  }
+
+  $("#file").addEventListener("change", async e => {
+    say("Getting your photos ready…");
+    const picked = [...e.target.files].slice(0, 8 - files.length);
+    for (const f of picked) { const b = await shrink(f); if (b) files.push(b); }
+    $("#thumbs").innerHTML = files.map(b => `<img alt="" src="${URL.createObjectURL(b)}">`).join("");
+    $("#send").disabled = !files.length;
+    say(files.length ? files.length + " photo" + (files.length > 1 ? "s" : "") + " ready (up to 8)." : "Those files couldn't be opened. Try choosing photos from your camera roll.", files.length ? "" : "bad");
+    e.target.value = "";
+  });
+
+  $("#send").addEventListener("click", async () => {
+    $("#send").disabled = true; say("Sending…");
+    const fd = new FormData(); files.forEach((b, i) => fd.append("photo", b, "photo" + (i + 1) + ".jpg"));
+    try {
+      const r = await fetch(api, {method: "POST", body: fd}); const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "Upload failed");
+      files = []; $("#thumbs").innerHTML = "";
+      say("Thanks, we've got your photos. You can close this page, or add more.", "ok");
+    } catch (err) { say(err.message + ". Please try again.", "bad"); $("#send").disabled = false; }
+  });
+})();
+</script>
+</body>
+</html>

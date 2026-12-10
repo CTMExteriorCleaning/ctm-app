@@ -64,7 +64,9 @@ button,input,select,textarea{font:inherit;color:inherit}
     padding:6px max(6px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(6px,env(safe-area-inset-left,0px));border-top:3px solid var(--stripe)}
   .tab{flex-direction:column;gap:2px;font-size:11px;padding:6px 4px;flex:1;min-width:0}
   main{padding-bottom:96px!important}
+  .tab span:not(.badge){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
+@media (max-width:430px){.tab{font-size:10px;padding:6px 1px}}
 
 main{max-width:1100px;margin:0 auto;padding-block:22px 48px;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:18px}
@@ -184,6 +186,16 @@ textarea{min-height:70px;resize:vertical}
 .estbar .sub{font-size:12.5px;opacity:.75}
 @media (max-width:820px){.estbar{bottom:calc(76px + env(safe-area-inset-bottom,0px))}}
 @media (max-width:640px){.est{grid-template-columns:28px 1fr auto;grid-template-areas:"cb nm amt" ". inp inp";padding:12px 8px}.est>input{grid-area:cb}.est .nm{grid-area:nm}.est .amt{grid-area:amt;align-self:start}.est .inp{grid-area:inp}.est .inp:empty{display:none}}
+/* conversations */
+.bubbles{display:flex;flex-direction:column;gap:8px}
+.bub{max-width:82%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bub.in{align-self:flex-start;background:var(--surface-2);border:1px solid var(--line);border-bottom-left-radius:4px}
+.bub.out{align-self:flex-end;background:var(--accent-soft);border-bottom-right-radius:4px}
+.bub.sys{align-self:center;color:var(--muted);font-size:13px;padding:2px 8px}
+.bub .who{display:block;font-size:11.5px;color:var(--muted);font-weight:600;margin-bottom:2px;white-space:normal}
+.bub img{width:110px;height:110px;object-fit:cover;border-radius:8px;margin:6px 6px 0 0;background:var(--line)}
+.unread{display:inline-block;min-width:20px;background:var(--bad);color:#fff;border-radius:99px;font-size:12px;padding:0 6px;text-align:center}
+.botstate{width:12px;height:12px;border-radius:99px;background:var(--muted)}.botstate.on{background:var(--ok);box-shadow:0 0 0 4px var(--ok-soft)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 
@@ -267,6 +279,7 @@ async function startData(){
   }
   COLS.forEach(c => { S[c] = fresh[c]; loaded.add(c); });
   onData();
+  loadConvs();
   sb.channel("records-" + me.id).on("postgres_changes", {event: "*", schema: "public", table: "records", filter: "user_id=eq." + me.id}, p => {
     const r = p.eventType === "DELETE" ? p.old : p.new; if (!r || !S[r.col]) return;
     if (p.eventType === "DELETE") delete S[r.col][r.id]; else S[r.col][r.id] = Object.assign({id: r.id}, r.data);
@@ -428,6 +441,7 @@ function waNumber(p){ let d = String(p || "").replace(/\D/g, ""); if (d.startsWi
 let view = {name: "today"};
 const TABS = [
   ["today","Today",'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'],
+  ["chats","Chats",'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>'],
   ["quotes","Quotes",'<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7M9 8h4"/>'],
   ["estimate","Estimate",'<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8 6.5h8v3H8z"/><path d="M8.5 13h.01M12 13h.01M15.5 13h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01"/>'],
   ["customers","Customers",'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.6c1.8.7 3 2.5 3.5 5.4"/>'],
@@ -435,17 +449,18 @@ const TABS = [
   ["invoices","Invoices",'<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6"/>'],
   ["business","Business",'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3.6 15H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 9.7 4.4V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>']
 ];
-const TAB_OF = {results: "today", importLeads: "customers", quote: "quotes", quoteEdit: "quotes", customer: "customers", customerEdit: "customers", invoice: "invoices", invoiceEdit: "invoices", job: "calendar", route: "calendar"};
+const TAB_OF = {chat: "chats", results: "today", importLeads: "customers", quote: "quotes", quoteEdit: "quotes", customer: "customers", customerEdit: "customers", invoice: "invoices", invoiceEdit: "invoices", job: "calendar", route: "calendar"};
 function go(name, extra){
   view = Object.assign({name}, extra || {});
   if (TABS.some(t => t[0] === name) || name === "results") { try { history.replaceState(null, "", "#" + name); } catch (e) {} }
   render(true); window.scrollTo(0, 0);
 }
-const EDITORS = new Set(["quoteEdit","customerEdit","invoiceEdit","job","business"]);
+const EDITORS = new Set(["quoteEdit","customerEdit","invoiceEdit","job","business","chat"]);
 function onData(){
   if (loaded.size < COLS.length) return;
   if (!faStarted) { faStarted = true; faStartup(); }
   if (EDITORS.has(view.name) && view.rendered) { renderTabs(); return; }
+  if (document.activeElement && document.activeElement.closest("#bot-settings")) { renderTabs(); return; }
   if (document.querySelector("#bookbox > *, .confirm, .panel > textarea")) { renderTabs(); return; }
   render(false);
 }
@@ -453,7 +468,7 @@ function renderTabs(){
   const active = TAB_OF[view.name] || view.name;
   const badge = followUps().length + chases().length + newLeads().length;
   $("#tabs").innerHTML = TABS.map(([k, label, icon]) =>
-    `<button class="tab" data-tab="${k}" ${active === k ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${k === "today" && badge ? `<span class="badge">${badge}</span>` : ""}</button>`).join("");
+    `<button class="tab" data-tab="${k}" ${active === k ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${k === "today" && badge ? `<span class="badge">${badge}</span>` : ""}${k === "chats" && needsYou().length ? `<span class="badge">${needsYou().length}</span>` : ""}</button>`).join("");
 }
 function render(fresh){
   renderTabs();
@@ -559,6 +574,109 @@ function faPanel(i){
 
 /* ---------- views ---------- */
 const VIEWS = {};
+/* ---------- Conversations (lead bot) ---------- */
+// Texts with leads live in their own tables (conversations, messages), written by the
+// lead-bot Supabase function. Bot settings live in settings doc "bot".
+const CV = {list: {}, msgs: {}, urls: {}, missing: false, loaded: false};
+const botS = () => Object.assign({paused: true, ownerMobile: "", ringSeconds: 20, copyToMe: true, instructions: ""}, S.settings.bot || {});
+async function saveBot(patch){ await put("settings", Object.assign({}, botS(), patch, {id: "bot", siteUrl: location.origin})); }
+const convName = c => c.name || (c.details && c.details.name) || (S.customers[c.customer_id] && !/^New lead /.test(S.customers[c.customer_id].name || "") ? S.customers[c.customer_id].name : "") || localPhone(c.phone);
+const localPhone = p => String(p || "").replace(/^\+44/, "0");
+const convFor = c => Object.values(CV.list).find(v => v.customer_id === c.id) || (c.phone ? Object.values(CV.list).find(v => localPhone(v.phone).replace(/\D/g, "") === String(c.phone).replace(/\D/g, "").replace(/^44/, "0")) : null);
+const needsYou = () => Object.values(CV.list).filter(c => c.needs_callum || c.unread > 0);
+function when(ts){
+  if (!ts) return ""; const d = new Date(ts);
+  return iso(d) === today() ? d.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}) : fmtDate(iso(d)) + " " + d.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+}
+async function loadConvs(){
+  const {data, error} = await sb.from("conversations").select("*").order("last_message_at", {ascending: false}).limit(300);
+  if (error) { CV.missing = true; CV.loaded = true; return; }
+  CV.list = {}; data.forEach(c => CV.list[c.id] = c); CV.loaded = true; CV.missing = false;
+  sb.channel("convs-" + me.id)
+    .on("postgres_changes", {event: "*", schema: "public", table: "conversations", filter: "user_id=eq." + me.id}, p => {
+      if (p.eventType === "DELETE") delete CV.list[p.old.id]; else CV.list[p.new.id] = p.new;
+      convChanged(p.eventType === "DELETE" ? p.old.id : p.new.id);
+    })
+    .on("postgres_changes", {event: "*", schema: "public", table: "messages", filter: "user_id=eq." + me.id}, p => {
+      const m = p.new; if (!m || !m.conversation_id) return;
+      const list = CV.msgs[m.conversation_id]; if (list) { const i = list.findIndex(x => x.id === m.id); if (i >= 0) list[i] = m; else list.push(m); }
+      convChanged(m.conversation_id);
+    }).subscribe();
+  convChanged();
+}
+function convChanged(id){
+  if (view.name === "chat" && view.id === id) { markRead(id); return renderChat(); }
+  if (view.name === "chats" && !(document.activeElement && document.activeElement.closest("#bot-settings"))) return render(false);
+  renderTabs();
+}
+async function loadMsgs(id){
+  const {data, error} = await sb.from("messages").select("*").eq("conversation_id", id).order("created_at").limit(500);
+  CV.msgs[id] = error ? [] : data;
+  if (view.name === "chat" && view.id === id) renderChat();
+}
+function markRead(id){ const c = CV.list[id]; if (c && c.unread) { c.unread = 0; sb.from("conversations").update({unread: 0}).eq("id", id).then(() => {}); } }
+// Re-render the open conversation without losing a half-written reply.
+function renderChat(){
+  const box = $("#chat-text"), txt = box ? box.value : null, focus = box && document.activeElement === box;
+  render(false);
+  const n = $("#chat-text"); if (n && txt != null) { n.value = txt; if (focus) n.focus(); }
+}
+async function showPhotos(){
+  for (const img of document.querySelectorAll("img[data-path]")) {
+    const p = img.dataset.path;
+    if (!CV.urls[p]) { const {data} = await sb.storage.from("lead-photos").createSignedUrl(p, 3600); if (data) CV.urls[p] = data.signedUrl; }
+    if (CV.urls[p]) { img.src = CV.urls[p]; img.parentElement.href = CV.urls[p]; }
+  }
+}
+async function botCall(path, body){
+  const {data, error} = await sb.functions.invoke("lead-bot/" + path, {body});
+  if (error) { let msg = "The bot couldn't be reached. Is the lead-bot function deployed?"; try { const j = await error.context.json(); if (j.error) msg = j.error; } catch (e) {} throw new Error(msg); }
+  return data;
+}
+function convPills(c){
+  return (c.needs_callum ? '<span class="pill due">Needs you</span>' : "") + (c.opted_out ? '<span class="pill declined">Opted out</span>' : c.mode === "bot" ? '<span class="pill sent">Bot</span>' : '<span class="pill">You</span>');
+}
+function convRow(c){
+  return `<div class="item" data-open="chat" data-id="${c.id}"><div class="main"><div class="t">${esc(convName(c))} ${convPills(c)}</div><div class="d">${esc(c.needs_callum && c.handover_reason ? c.handover_reason + " · " : "")}${esc(c.last_message || "No messages yet")}</div></div><div class="amt">${c.unread ? `<span class="unread">${c.unread}</span> ` : ""}<span class="hint">${when(c.last_message_at)}</span></div></div>`;
+}
+VIEWS.chats = function(){
+  const b = botS(), all = Object.values(CV.list).sort((a, z) => String(z.last_message_at).localeCompare(String(a.last_message_at)));
+  const need = all.filter(c => c.needs_callum), rest = all.filter(c => !c.needs_callum);
+  const setup = CV.missing ? `<section class="panel"><h2>Finish setting up the bot</h2><p class="hint">The conversations tables aren't in your database yet. In Supabase, open SQL Editor, paste in <code>supabase/lead-bot.sql</code> and run it, then reload this page. The README has the full steps for Twilio and Claude.</p></section>` : "";
+  return `<div class="head"><div><h1>Conversations</h1><p>Texts with leads on your business number.</p></div></div>
+  ${setup}
+  <section class="panel"><div class="row"><span class="botstate ${b.paused ? "off" : "on"}"></span><h2 style="margin:0">${b.paused ? "Bot is paused" : "Bot is on"}</h2><span class="spacer"></span>
+    <button class="btn ${b.paused ? "primary" : ""}" data-act="botToggle">${b.paused ? "Turn the bot on" : "Pause the bot"}</button></div>
+    <p class="hint" style="margin:8px 0 0">${b.paused ? "While paused, nobody gets an automatic text. Missed calls and texts still show here and are forwarded to your mobile." : "New leads, missed calls and texts to your business number get an instant reply. You can also text PAUSE or RESUME to the business number from your mobile."}${b.copyToMe && !b.paused ? " Every bot text is being copied to your mobile." : ""}</p></section>
+  ${need.length ? `<section class="panel"><h2>Needs you</h2><div class="list">${need.map(convRow).join("")}</div></section>` : ""}
+  <section class="panel"><h2>${need.length ? "Everything else" : "All conversations"}</h2><div class="list">${rest.map(convRow).join("") || `<div class="empty">${CV.loaded ? "No conversations yet. They appear here when a lead comes in, someone texts your business number or you miss a call." : "Loading…"}</div>`}</div></section>
+  <section class="panel" id="bot-settings"><h2>Bot settings</h2><div class="fields">
+    <label class="f">Your mobile (handover texts come here)<input type="tel" id="bot-mobile" value="${esc(b.ownerMobile)}" placeholder="07…"></label>
+    <label class="f">Ring your mobile for (seconds)<input type="number" id="bot-ring" min="10" max="60" value="${esc(b.ringSeconds)}"></label>
+    <label class="check wide"><input type="checkbox" id="bot-copy" ${b.copyToMe ? "checked" : ""}> Copy every bot text to my mobile (handy for the first week)</label>
+    <label class="f wide">Anything else the bot should know<textarea id="bot-notes" placeholder="For example: we don't do roof cleaning on slate roofs. Mention we're fully insured.">${esc(b.instructions)}</textarea></label>
+  </div><div class="row" style="margin-top:12px"><span class="hint">The bot never gives prices or booking dates. It asks the questions, then hands each lead to you with a summary.</span><span class="spacer"></span><button class="btn primary" data-act="botSave">Save settings</button></div></section>`;
+};
+VIEWS.chat = function(){
+  const c = CV.list[view.id];
+  if (!c) return CV.loaded ? `<div class="panel">This conversation isn't here any more. <button class="btn sm" data-tab="chats">Back</button></div>` : `<div class="panel">Loading…</div>`;
+  if (!CV.msgs[c.id]) { CV.msgs[c.id] = null; loadMsgs(c.id); }
+  markRead(c.id); setTimeout(showPhotos, 0);
+  const msgs = CV.msgs[c.id] || [], d = c.details || {};
+  const labels = {name: "Name", service: "Wants", address: "Address", postcode: "Postcode", property_type: "Property", bedrooms: "Bedrooms", storeys: "Storeys", areas: "Areas", car_spaces: "Car spaces", awkward: "Anything awkward", timing: "When suits", email: "Email"};
+  const kv = Object.keys(labels).filter(k => d[k]).map(k => `<dt>${labels[k]}</dt><dd>${esc(d[k])}</dd>`).join("");
+  const who = m => m.sender === "customer" ? "" : m.sender === "bot" ? "Bot" : m.sender === "callum" ? "You" : "";
+  const bubbles = msgs.map(m => m.sender === "system" && m.direction === "in" ? `<div class="bub sys">${esc(m.body)} · ${when(m.created_at)}</div>` :
+    `<div class="bub ${m.direction}"><span class="who">${esc(who(m))}${who(m) ? " · " : ""}${when(m.created_at)}${/^(failed|not sent)/.test(m.status || "") ? ` · <span style="color:var(--bad)">${esc(m.status)}</span>` : ""}</span>${esc(m.body)}${(m.media || []).length ? `<div>${m.media.map(p => `<a target="_blank" rel="noopener"><img data-path="${esc(p)}" alt="Photo from customer"></a>`).join("")}</div>` : ""}</div>`).join("");
+  return `<div class="head"><div><h1>${esc(convName(c))}</h1><p>${phoneLink(localPhone(c.phone))}${c.source ? " · " + esc(c.source) : ""}</p></div>
+    <div class="row"><button class="btn" data-tab="chats">Back</button>${c.customer_id && S.customers[c.customer_id] ? `<button class="btn" data-open="customer" data-id="${esc(c.customer_id)}">Customer</button>` : ""}
+    ${c.opted_out ? "" : `<button class="btn" data-act="chatMode" data-id="${c.id}">${c.mode === "bot" ? "Take over" : "Hand back to the bot"}</button>`}</div></div>
+  ${c.needs_callum ? `<section class="panel" style="border-color:var(--warn)"><div class="row"><span class="pill due">Needs you</span><b>${esc(c.handover_reason || "Handed over")}</b><span class="spacer"></span><button class="btn sm" data-act="chatDone" data-id="${c.id}">Done</button></div>${c.summary ? `<p style="margin:8px 0 0">${esc(c.summary)}</p>` : ""}</section>` : ""}
+  ${kv ? `<section class="panel"><h3>What the bot found out</h3><dl class="kv">${kv}</dl></section>` : ""}
+  <section class="panel"><div class="bubbles">${CV.msgs[c.id] ? bubbles || `<div class="empty">No messages yet.</div>` : `<div class="empty">Loading…</div>`}</div></section>
+  ${c.opted_out ? `<section class="panel"><p class="hint">They texted STOP, so no more texts can go to them from the business number.</p></section>` : `<section class="panel"><label class="f">Reply as ${esc(biz().owner || "you")}<textarea id="chat-text" rows="3" placeholder="Type your text…"></textarea></label>
+    <div class="row" style="margin-top:10px">${c.mode === "bot" ? `<label class="check"><input type="checkbox" id="chat-keep"> Let the bot carry on afterwards</label>` : `<span class="hint">The bot stays quiet on this conversation until you hand it back.</span>`}<span class="spacer"></span><button class="btn primary" data-act="chatSend" data-id="${c.id}">Send text</button></div></section>`}`;
+};
 
 VIEWS.today = function(){
   const t = today(), b = biz();
@@ -927,6 +1045,7 @@ VIEWS.customer = function(){
     ${c.phone ? `<div class="row" style="margin-top:12px">${msgButtons(c.phone, c.stage === "lead" && !qs.length ? fillMsg(biz().leadMsg, c) : "Hi " + fillMsg("{first}", c) + ", ")}<span class="hint">${c.stage === "lead" && !qs.length ? "Opens with your new-lead message written. Change it in Business." : "Message from your own phone."}</span></div>` : ""}
     ${spent || c.reviewAskedOn ? `<div class="row" style="margin-top:12px">${reviewBox(c)}</div>` : ""}
     ${c.stage === "lead" && !qs.length ? `<div class="row" style="margin-top:12px"><span class="pill sent">New lead</span><span class="hint">Stays on the Today screen until you quote it.</span><span class="spacer"></span><button class="btn sm" data-act="closeLead" data-id="${c.id}">Not interested</button></div>` : ""}
+    ${(() => { const v = convFor(c); return v ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-open="chat" data-id="${v.id}">Text conversation</button>${v.needs_callum ? '<span class="pill due">Needs you</span>' : ""}</div>` : c.stage === "lead" && c.phone && !CV.missing ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-act="startBot" data-id="${c.id}">Text them with the bot</button><span class="hint">The bot sends a first text and asks the questions for you.</span></div>` : ""; })()}
     <div class="row" style="margin-top:12px"><span class="spacer"></span><span id="delc"><button class="btn sm ghost danger" data-act="askDel" data-kind="customers" data-id="${c.id}">Delete customer</button></span></div></section>
   <section class="panel"><div class="row"><h3>Jobs</h3><span class="spacer"></span><button class="btn sm" data-act="bookRepeat" data-id="${c.id}">Book a clean</button></div><div id="bookbox"></div>
     <div class="list">${js.map(jobRow).join("") || `<div class="empty">No jobs yet.</div>`}</div></section>
@@ -1745,6 +1864,39 @@ function readDraftTop(){
 }
 
 const ACTIONS = {
+  botToggle: async () => {
+    const b = botS();
+    if (b.paused && !b.ownerMobile) { toast("Add your mobile in Bot settings first, so handovers reach you."); const n = $("#bot-mobile"); if (n) n.focus(); return; }
+    await saveBot({paused: !b.paused}); toast(b.paused ? "Bot is on" : "Bot paused"); render();
+  },
+  botSave: async () => {
+    await saveBot({ownerMobile: $("#bot-mobile").value.trim(), ringSeconds: Math.min(60, Math.max(10, num($("#bot-ring").value) || 20)), copyToMe: $("#bot-copy").checked, instructions: $("#bot-notes").value.trim()});
+    document.activeElement && document.activeElement.blur(); toast("Bot settings saved"); render();
+  },
+  chatSend: async (el, id) => {
+    const box = $("#chat-text"), text = box.value.trim(); if (!text) return box.focus();
+    el.disabled = true;
+    try { await botCall("send", {conversationId: id, text, keepBot: !!($("#chat-keep") && $("#chat-keep").checked)}); box.value = ""; toast("Sent"); }
+    catch (e) { toast(e.message); }
+    el.disabled = false;
+  },
+  chatMode: async (el, id) => {
+    const c = CV.list[id]; if (!c) return;
+    const mode = c.mode === "bot" ? "callum" : "bot";
+    const {error} = await sb.from("conversations").update(mode === "bot" ? {mode, needs_callum: false} : {mode}).eq("id", id);
+    if (error) return toast("Couldn't change that. Try again.");
+    Object.assign(c, mode === "bot" ? {mode, needs_callum: false} : {mode}); toast(mode === "bot" ? "The bot will answer their next text" : "You've taken over. The bot will stay quiet."); renderChat();
+  },
+  chatDone: async (el, id) => {
+    const c = CV.list[id]; if (!c) return;
+    await sb.from("conversations").update({needs_callum: false, unread: 0}).eq("id", id);
+    Object.assign(c, {needs_callum: false, unread: 0}); renderChat();
+  },
+  startBot: async (el, id) => {
+    el.disabled = true;
+    try { const r = await botCall("start", {customerId: id}); toast("Texting them now"); if (r && r.conversationId) { const {data} = await sb.from("conversations").select("*").eq("id", r.conversationId).maybeSingle(); if (data) CV.list[data.id] = data; go("chat", {id: r.conversationId}); } }
+    catch (e) { toast(e.message); el.disabled = false; }
+  },
   newQuote: (el) => startQuote(el.dataset.cid),
   estClear: () => { est.sel = {}; render(); },
   estCopy: async () => { const t = estText(); try { await navigator.clipboard.writeText(t); toast("Estimate copied. Paste it into WhatsApp or a text."); } catch (e) { toast("Couldn't copy on this device."); } },
@@ -1876,6 +2028,7 @@ const ACTIONS = {
 window.addEventListener("online", () => connected && render()); window.addEventListener("offline", () => connected && render());
 const h = (location.hash || "").slice(1);
 if (TABS.some(t => t[0] === h) || h === "results") view = {name: h};
+if (/^chat=[\w-]+$/.test(h)) view = {name: "chat", id: h.slice(5)};
 renderTabs();
 initStore();
 })();
