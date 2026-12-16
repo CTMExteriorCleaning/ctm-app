@@ -1274,11 +1274,18 @@ VIEWS.job = function(){
     <div id="j-clash">${clashHTML(j)}</div>
     ${c ? `<p class="hint" style="margin-top:10px">${esc([c.address, c.postcode].filter(Boolean).join(", "))} ${phoneLink(c.phone)}</p>` : ""}</section>
   ${isNew ? "" : `<section class="panel"><div class="row">
-    ${j.done ? `<span class="pill done">Done</span><button class="btn sm" data-act="undoJob">Not done</button>` : `<button class="btn primary" data-act="doneJob">Mark done${num(j.repeatWeeks) ? " and book next" : ""}</button>`}
+    ${j.done ? `<span class="pill done">Done</span><button class="btn sm" data-act="undoJob">Not done</button>` : doneButtons(j)}
     ${j.invoiceId && S.invoices[j.invoiceId] ? `<button class="btn" data-open="invoice" data-id="${j.invoiceId}">Invoice ${esc(S.invoices[j.invoiceId].number)}</button>` : `<button class="btn" data-act="invoiceJob">Invoice this job</button>`}
     ${j.quoteId && S.quotes[j.quoteId] ? `<button class="btn" data-open="quote" data-id="${j.quoteId}">Quote ${esc(S.quotes[j.quoteId].number)}</button>` : ""}
     <span class="spacer"></span><span id="delj"><button class="btn sm ghost danger" data-act="askDel" data-kind="jobs" data-id="${j.id}">Delete</button></span></div></section>`}`;
 };
+// Mark-done buttons. For a repeat clean whose booked day isn't today, ask which day it was really done,
+// because the next visit is counted from that day.
+function doneButtons(j){
+  const rep = num(j.repeatWeeks);
+  if (!rep || !j.date || j.date === today()) return `<button class="btn primary" data-act="doneJob">Mark done${rep ? " and book next" : ""}</button>`;
+  return `<button class="btn primary" data-act="doneJob" data-on="today">Done today, book next</button><button class="btn" data-act="doneJob" data-on="booked">Done ${fmtDate(j.date)}, book next</button>`;
+}
 function gcalLink(j){
   const c = cust(j.customerId);
   const st = (j.date || today()).replace(/-/g, "") + "T" + (j.time || "09:00").replace(":", "") + "00";
@@ -1811,8 +1818,11 @@ const ACTIONS = {
   },
   cancelJob: () => { jdraft = null; go("calendar"); },
   saveJob: async () => { readJobForm(); if (!jdraft.customerId) { toast("Choose a customer first."); return; } const id = await put("jobs", jdraft); jdraft = Object.assign({}, S.jobs[id]); const cl = clashesWith(jdraft, jdraft.date), offd = dayOffOn(jdraft.date), hol = bankHolOn(jdraft.date); toast("Job saved for " + fmtDate(jdraft.date) + (offd ? ". Heads up, that's your day off" : hol ? ". Heads up, that's " + hol : "") + (cl.length ? ". Heads up, it clashes with " + cust(cl[0].customerId).name : "")); calSel = jdraft.date; calMonth = jdraft.date.slice(0, 7); go("calendar"); },
-  doneJob: async () => {
-    readJobForm(); const j = Object.assign({}, jdraft, {done: true, doneOn: today()}); await put("jobs", j);
+  doneJob: async el => {
+    readJobForm(); const j = Object.assign({}, jdraft, {done: true, doneOn: today()});
+    // "Done today": move the job to today so the next visit is counted from the day it was really done.
+    if (el && el.dataset && el.dataset.on === "today") j.date = today();
+    await put("jobs", j);
     const booked = num(j.repeatWeeks) && Object.values(S.jobs).find(o => sameRound(o, j) && !o.done && o.date > j.date);
     if (booked) toast("Done. Next clean was already booked for " + fmtDate(booked.date));
     else if (num(j.repeatWeeks)) { const n = Object.assign({}, j); delete n.id; delete n.invoiceId; delete n.doneOn; delete n.remindedOn; delete n.createdAt; delete n.stop; n.done = false; n.date = addDays(j.date, num(j.repeatWeeks) * 7); await put("jobs", n); const offd = dayOffOn(n.date) ? "your day off" : bankHolOn(n.date); toast("Done. Next clean booked for " + fmtDate(n.date) + (offd ? ". Heads up, that's " + offd + ", open it to move the date" : "")); }
