@@ -139,8 +139,8 @@ function actions(){
       <label>Type your full name to accept<input type="text" id="a-name" autocomplete="name" maxlength="120"></label>
       ${hasTerms ? `<label class="tick"><input type="checkbox" id="a-terms"> <span>I've read and agree to the ${(q.terms || []).length > 1 ? "terms above (" + (q.terms || []).map(t => esc(t.title.replace(/ terms$/, "").replace(/^./, c => c.toLowerCase()))).join(", ") + ")" : "terms above"}.</span></label>` : ""}
       <p class="small" style="margin:14px 0 0">Optional:</p>
-      <label class="tick" style="margin-top:6px"><input type="checkbox" id="a-early"> <span>I'm happy for the work to start within my 14-day cancellation period if you can fit me in. I understand I'll pay for any work done if I cancel, and that I can't cancel once the job is finished.</span></label>
-      <label class="tick"><input type="checkbox" id="a-photos"> <span>You can use before and after photos of the work (never my address or anything that identifies me) on your website and social media.</span></label>
+      <label class="tick" style="margin-top:6px"><input type="checkbox" id="a-early"> <span>I'd like you to start within my 14-day cancellation period. I understand I'll pay for any work done if I cancel, and that I can't cancel once the job is finished.</span></label>
+      <label class="tick"><input type="checkbox" id="a-photos"> <span>You can use before and after photos of my job in your marketing. You never show my house number or address.</span></label>
       <div class="err" id="a-err"></div>
       <div class="row"><button class="btn primary" data-do="accept">Accept quote ${gbp(q.total)}</button></div>
       <div class="row" style="justify-content:space-between"><button class="btn ghost" data-mode="decline">Decline this quote</button><a class="btn ghost" href="#ask">Ask a question</a></div></div>`;
