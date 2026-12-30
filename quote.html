@@ -55,7 +55,9 @@ label.tick input{width:22px;height:22px;flex:none;margin-top:1px}
 .err{color:var(--bad);font-weight:600;margin-top:10px}
 .small{font-size:13.5px;color:var(--muted)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media print{body{background:#fff}.bar,.panel,.btn,.status.warn{display:none!important}.sheet{border:0;padding:0}details.terms{border:0;background:none;padding:0}details.terms div{display:block!important}main{padding:0}}
+@media print{body{background:#fff}.bar,.panel,.btn,.status.warn{display:none!important}.sheet{border:0;padding:0}details.terms{border:0;background:none;padding:0}details.terms div{display:block!important}details.terms summary{list-style:none}main{padding:0}}
+.keys{margin-top:16px;border-left:4px solid var(--stripe);background:#fffbe6;border-radius:6px;padding:10px 14px}
+.keys h3{font-size:18px}.keys ul{margin:6px 0 0;padding-left:20px}.keys li{margin:3px 0}
 .loading{text-align:center;color:var(--muted);padding:60px 0}
 </style>
 </head>
@@ -103,7 +105,8 @@ function sheet(){
     <div class="foot">${q.vatOn ? (b.vatNo ? "VAT number: " + esc(b.vatNo) : "") : "No VAT charged."}</div>
     ${q.notes ? `<div class="foot">${esc(q.notes)}</div>` : ""}
     ${q.quoteNote ? `<div class="foot">${esc(q.quoteNote)}</div>` : ""}
-    ${(q.terms || []).map(t => `<details class="terms" ${D.status === "accepted" ? "open" : ""}><summary>${esc(t.title)}</summary><div>${esc(t.text)}</div></details>`).join("")}
+    ${(q.keyPoints || []).length ? `<div class="keys"><h3>Key points</h3><ul>${q.keyPoints.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    ${(q.terms || []).map(t => `<details class="terms"><summary>Read full ${esc(t.title.toLowerCase())}</summary><div>${esc(t.text)}</div></details>`).join("")}
   </div>`;
 }
 function depositBox(){
@@ -125,7 +128,7 @@ function actions(){
   if (D.status === "accepted") return `<div class="status ok">You accepted this quote${D.acceptedOn ? " on " + fmtLong(D.acceptedOn) : ""}${D.acceptedBy ? " (" + esc(D.acceptedBy) + ")" : ""}. Thank you! ${who} will be in touch to book your date.</div>
     <div class="panel"><h2>Your copy</h2><p>This page is your record of the quote${hasTerms ? " and the terms you agreed to" : ""}. It will stay at this link, so keep the message it came in, or save a copy now.</p>
       ${D.acceptedAt ? `<p class="small">Accepted by ${esc(D.acceptedBy || "")} on ${new Date(D.acceptedAt).toLocaleString("en-GB", {dateStyle: "long", timeStyle: "short"})}.${D.startEarly ? " You asked us to start within your 14-day cancellation period if we can." : ""}${D.photos ? " You're happy for us to use before and after photos." : ""}</p>` : ""}
-      <div class="row"><button class="btn" onclick="window.print()">Save or print a copy</button></div>
+      <div class="row"><button class="btn" onclick="document.querySelectorAll('details').forEach(d => d.open = true); window.print()">Save or print a copy</button></div>
       ${depositBox()}</div>${questionPanel()}`;
   if (mode === "decline") return `<div class="panel"><h2>Decline this quote</h2><p>No problem. If you'd like, tell us why. It helps us improve.</p>
     <label>Reason (optional)<textarea id="x-msg" maxlength="2000" placeholder="e.g. found someone else, price, timing"></textarea></label>
