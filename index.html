@@ -378,14 +378,26 @@ function quoteTerms(q){
   Object.entries(TERMS_KINDS).forEach(([k, [field, title]]) => { if (kinds.has(k) && String(b[field] || "").trim()) out.push({title, text: b[field].trim()}); });
   return out;
 }
-const termsHTML = q => quoteTerms(q).map(t => `<div class="foot"><b>${esc(t.title)}</b>\n${esc(t.text)}</div>`).join("");
+// The short version shown on the quote itself: deposit, then the points set in Business.
+const KEY_POINTS_DEFAULT = "You can cancel within 14 days of accepting, for any reason, and get a full refund.\nAfter that, give at least 7 days' notice to cancel or rearrange, or you may lose your deposit.\nAny waste is bagged or put in your brown bin and stays at your property for you to dispose of.\nThe rest is due within {payDays} days of the job being finished, by bank transfer.";
+function keyPoints(q){
+  const b = biz(); if (!quoteTerms(q).length) return [];
+  const dep = depositOf(q), pts = [];
+  if (dep > 0) pts.push(`A deposit of ${gbp(dep)} secures your date and comes off your final invoice.`);
+  String(b.keyPoints != null && String(b.keyPoints).trim() !== "" ? b.keyPoints : KEY_POINTS_DEFAULT).split("\n").map(x => x.trim()).filter(Boolean)
+    .forEach(x => pts.push(x.replace(/\{payDays\}/g, num(b.paymentDays) || 7)));
+  return pts;
+}
+const termsHTML = q => { const ts = quoteTerms(q); if (!ts.length) return ""; const kp = keyPoints(q);
+  return `<div class="foot"><b>Key points</b>${kp.length ? `<ul style="margin:6px 0 0;padding-left:20px;white-space:normal">${kp.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>
+    ${ts.map(t => `<details class="foot" style="white-space:normal"><summary style="cursor:pointer;font-weight:600;color:#0a6a94">Read full ${esc(t.title.toLowerCase())}</summary><div style="white-space:pre-wrap;margin-top:8px">${esc(t.text)}</div></details>`).join("")}`; };
 // What the customer's online quote page shows: worked out here, kept on the quote as "pub".
 function quotePub(q){
   const b = biz(), c = cust(q.customerId), t = totals(q);
   return {to: {name: c.name || "", address: c.address || "", postcode: c.postcode || ""}, date: q.date, validUntil: addDays(q.date || today(), num(b.validDays) || 30),
     lines: (q.lines || []).map(l => ({name: l.name || "Service", desc: docLineText("quote", l), note: l.note || "", amount: lineAmount(l).amount})),
     sub: t.sub, disc: t.disc, vat: t.vat, vatOn: t.vatOn, vatRate: t.vatRate, total: t.total, deposit: depositOf(q),
-    notes: q.notes || "", quoteNote: b.quoteNote || "", terms: quoteTerms(q)};
+    notes: q.notes || "", quoteNote: b.quoteNote || "", terms: quoteTerms(q), keyPoints: keyPoints(q)};
 }
 function newToken(){ const a = new Uint8Array(18); crypto.getRandomValues(a); return Array.from(a, x => x.toString(36).padStart(2, "0")).join("").slice(0, 32); }
 const quoteLink = q => q && q.shareToken ? location.origin + "/q/" + q.shareToken : "";
@@ -1631,6 +1643,7 @@ VIEWS.business = function(){
     <label class="f wide">General terms and conditions (on every quote; leave blank for none)<textarea id="b-terms" rows="5" placeholder="e.g. Payment is due within 7 days of the work. We need access to an outside tap. Cancellations with less than 24 hours' notice may be charged.">${esc(b.terms || "")}</textarea></label>
     <label class="f wide">Roof cleaning terms (added to quotes with a roof service)<textarea id="b-troof" rows="6" placeholder="Paste your roof cleaning terms here">${esc(b.termsRoof || "")}</textarea></label>
     <label class="f wide">Driveway and patio cleaning terms (added to quotes with a driveway or patio service)<textarea id="b-tdrive" rows="6" placeholder="Paste your driveway and patio terms here">${esc(b.termsDrive || "")}</textarea></label>
+    <label class="f wide">Key points shown on the quote (one per line). The deposit line is added for you. The full terms sit behind a "Read full terms" link.<textarea id="b-kpoints" rows="4">${esc(b.keyPoints != null && String(b.keyPoints).trim() !== "" ? b.keyPoints : KEY_POINTS_DEFAULT)}</textarea></label>
     <p class="hint wide">Which terms a service gets is set under Services and prices below, in each service's "T&amp;Cs" box. A quote with both kinds of work shows both. Customers tick to agree to them when they accept online.</p>
     <label class="f wide">Note at the bottom of quotes<textarea id="b-qnote">${esc(b.quoteNote)}</textarea></label>
     <label class="f wide">Note at the bottom of invoices<textarea id="b-inote">${esc(b.invoiceNote)}</textarea></label>
@@ -1725,10 +1738,17 @@ async function makePDF(kind, rec){
   if (rec.notes) foot.push("", rec.notes);
   if (kind === "invoice" && (b.bankName || b.accountNo)) foot.push("", "Pay by bank transfer", b.bankName, b.sortCode ? "Sort code: " + b.sortCode : "", b.accountNo ? "Account: " + b.accountNo : "", "Reference: " + rec.number);
   foot.push("", kind === "quote" ? b.quoteNote : b.invoiceNote);
-  if (kind === "quote") quoteTerms(rec).forEach(t => foot.push("", t.title, t.text));
+  const kp = kind === "quote" ? keyPoints(rec) : [], ts = kind === "quote" ? quoteTerms(rec) : [];
+  if (kp.length) foot.push("", "Key points", ...kp.map(x => "• " + x), "The full terms are on the following page" + (ts.length > 1 ? "s." : "."));
   const lines = doc.splitTextToSize(foot.filter(v => v != null).join("\n"), W - 2 * M);
-  // Long T&Cs carry on over as many pages as they need.
   for (const ln of lines) { if (y > 285) { doc.addPage(); y = M; } doc.text(ln, M, y); y += 4.5; }
+  // Full T&Cs start on a fresh page and carry on over as many as they need.
+  ts.forEach(t => {
+    doc.addPage(); y = M + 4; doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text(t.title, M, y); y += 8;
+    doc.setFont("helvetica", "normal"); doc.setFontSize(9);
+    for (const ln of doc.splitTextToSize(t.text, W - 2 * M)) { if (y > 287) { doc.addPage(); y = M; } doc.text(ln, M, y); y += 4; }
+    doc.setFontSize(10);
+  });
   const blob = doc.output("blob");
   await saveFile((kind === "quote" ? "Quote " : "Invoice ") + rec.number + " - " + c.name + ".pdf", blob);
 }
@@ -1931,7 +1951,7 @@ const ACTIONS = {
     const v = s => $(s) ? $(s).value : "";
     await put("settings", Object.assign({}, biz(), {id: "business", name: v("#b-name").trim(), owner: v("#b-owner").trim(), phone: v("#b-phone").trim(), email: v("#b-email").trim(), website: v("#b-website").trim(), address: v("#b-address").trim(), routeStart: v("#b-rstart").trim(),
       bankName: v("#b-bank").trim(), sortCode: v("#b-sort").trim(), accountNo: v("#b-acc").trim(), paymentDays: num(v("#b-pay")) || 7, vatOn: $("#b-vaton").checked, vatRate: num(v("#b-vatrate")) || 20, vatNo: v("#b-vatno").trim(),
-      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), depositPct: Math.min(100, Math.max(0, num(v("#b-dep")))), terms: v("#b-terms"), termsRoof: v("#b-troof"), termsDrive: v("#b-tdrive"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
+      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), depositPct: Math.min(100, Math.max(0, num(v("#b-dep")))), terms: v("#b-terms"), termsRoof: v("#b-troof"), termsDrive: v("#b-tdrive"), keyPoints: v("#b-kpoints").trim() === KEY_POINTS_DEFAULT ? "" : v("#b-kpoints"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
     toast("Details saved");
   },
   faConnect: () => faConnect(),
