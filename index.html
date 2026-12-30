@@ -167,7 +167,7 @@ textarea{min-height:70px;resize:vertical}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{border:0;background:var(--surface);padding:6px 12px;cursor:pointer;font-weight:600;color:var(--muted)}
 .seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
-.svc{display:grid;grid-template-columns:2fr 1.2fr 1fr 1fr 1fr auto;gap:8px;align-items:end;padding:10px 0;border-top:1px solid var(--line)}
+.svc{display:grid;grid-template-columns:2fr 1.2fr 1fr 1fr 1fr 1.4fr auto;gap:8px;align-items:end;padding:10px 0;border-top:1px solid var(--line)}
 .svc:first-child{border-top:0}
 .svc .prop{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
 @media (max-width:640px){.svc{grid-template-columns:1fr 1fr}.svc .nm{grid-column:1/-1}}
@@ -300,6 +300,7 @@ async function put(c, rec){
   const id = rec.id || uid(); const body = Object.assign({}, rec); delete body.id;
   body.updatedAt = new Date().toISOString();
   if (!body.createdAt) body.createdAt = body.updatedAt;
+  if (c === "quotes" && body.shareToken) body.pub = quotePub(body);
   S[c][id] = Object.assign({id}, body);
   try { await store.set(c, id, body); }
   catch (e){ console.warn(e); toast("Couldn't save. Check your connection and try again."); throw e; }
@@ -357,6 +358,50 @@ function depositOf(q){
   if (q.deposit !== "" && q.deposit != null) return r2(Math.min(num(q.deposit), totals(q).total));
   return r2(totals(q).total * num(biz().depositPct) / 100);
 }
+/* ---------- online quotes ---------- */
+// Which T&Cs a line needs: set per service in Business, or guessed from the name.
+const TERMS_KINDS = {roof: ["termsRoof", "Roof cleaning terms"], drive: ["termsDrive", "Driveway and patio cleaning terms"]};
+function lineTermsKind(l){
+  const svc = l.serviceId && S.services[l.serviceId];
+  const set = svc && svc.terms;
+  if (set === "none") return "";
+  if (set && set !== "auto") return set;
+  const n = String(l.name || "").toLowerCase();
+  if (/roof|moss/.test(n)) return "roof";
+  if (/drive|patio|paving|block|path|re-?sand/.test(n)) return "drive";
+  return "";
+}
+// The T&Cs printed on a quote: your general terms, plus roof and/or driveway & patio terms for the work on it.
+function quoteTerms(q){
+  const b = biz(), out = [], kinds = new Set((q.lines || []).map(lineTermsKind).filter(Boolean));
+  if (String(b.terms || "").trim()) out.push({title: "Terms and conditions", text: b.terms.trim()});
+  Object.entries(TERMS_KINDS).forEach(([k, [field, title]]) => { if (kinds.has(k) && String(b[field] || "").trim()) out.push({title, text: b[field].trim()}); });
+  return out;
+}
+const termsHTML = q => quoteTerms(q).map(t => `<div class="foot"><b>${esc(t.title)}</b>\n${esc(t.text)}</div>`).join("");
+// What the customer's online quote page shows: worked out here, kept on the quote as "pub".
+function quotePub(q){
+  const b = biz(), c = cust(q.customerId), t = totals(q);
+  return {to: {name: c.name || "", address: c.address || "", postcode: c.postcode || ""}, date: q.date, validUntil: addDays(q.date || today(), num(b.validDays) || 30),
+    lines: (q.lines || []).map(l => ({name: l.name || "Service", desc: docLineText("quote", l), note: l.note || "", amount: lineAmount(l).amount})),
+    sub: t.sub, disc: t.disc, vat: t.vat, vatOn: t.vatOn, vatRate: t.vatRate, total: t.total, deposit: depositOf(q),
+    notes: q.notes || "", quoteNote: b.quoteNote || "", terms: quoteTerms(q)};
+}
+function newToken(){ const a = new Uint8Array(18); crypto.getRandomValues(a); return Array.from(a, x => x.toString(36).padStart(2, "0")).join("").slice(0, 32); }
+const quoteLink = q => q && q.shareToken ? location.origin + "/q/" + q.shareToken : "";
+// Fields only the customer's answers (or the link) change, kept when a quote is edited.
+const ONLINE_KEYS = ["status","acceptedOn","declinedOn","acceptance","decline","messages","newReply","opens","openedAt","lastOpenedAt","shareToken","sentOn","followUpOn","bookSkipped"];
+const fmtWhen = ts => { if (!ts) return ""; const d = new Date(ts); return d.toLocaleDateString("en-GB", {weekday: "short", day: "numeric", month: "short"}) + " " + d.toLocaleTimeString("en-GB", {hour: "numeric", minute: "2-digit"}).replace(" ", "").toLowerCase(); };
+function openedText(q){
+  if (!q.shareToken) return "";
+  if (!num(q.opens)) return "Not opened yet";
+  return "Opened " + fmtWhen(q.lastOpenedAt) + (num(q.opens) > 1 ? " (" + num(q.opens) + " times)" : "");
+}
+// Accepted online and not booked yet.
+const toBook = () => Object.values(S.quotes).filter(q => q.status === "accepted" && q.acceptance && !q.bookSkipped && !Object.values(S.jobs).some(j => j.quoteId === q.id)).sort((a, b) => String(b.acceptance.at).localeCompare(String(a.acceptance.at)));
+// Questions and declines from the online page that you haven't looked at yet.
+const onlineReplies = () => Object.values(S.quotes).filter(q => q.newReply).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+
 // Deposit already paid that comes off this invoice (taken once, by the first invoice made from the quote).
 const invDeposit = i => r2(num(i && i.depositPaid));
 // What the customer sees under each line. Quotes show just the service and price
@@ -451,7 +496,7 @@ function onData(){
 }
 function renderTabs(){
   const active = TAB_OF[view.name] || view.name;
-  const badge = followUps().length + chases().length + newLeads().length;
+  const badge = followUps().length + chases().length + newLeads().length + toBook().length + onlineReplies().length;
   $("#tabs").innerHTML = TABS.map(([k, label, icon]) =>
     `<button class="tab" data-tab="${k}" ${active === k ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span>${k === "today" && badge ? `<span class="badge">${badge}</span>` : ""}</button>`).join("");
 }
@@ -584,6 +629,13 @@ VIEWS.today = function(){
     <div class="stat"><div class="k">Quotes waiting</div><div class="v num">${gbp(openVal)}</div><div class="s">${openQ.length} sent, no answer yet</div></div>
     <div class="stat"><div class="k">Win rate this month</div><div class="v num">${decided ? Math.round(won / decided * 100) + "%" : "–"}</div><div class="s">${won} won of ${decided} decided</div></div>
   </div>
+  ${(() => { const ready = toBook(), replies = onlineReplies(); if (!ready.length && !replies.length) return "";
+    return `<section class="panel"><h2>From your online quotes</h2><div class="list">
+    ${ready.map(q => { const c = cust(q.customerId), a = q.acceptance; return `<div class="item" data-open="quote" data-id="${q.id}" style="flex-wrap:wrap"><div class="main" style="min-width:220px"><div class="t">${esc(c.name)} <span class="pill accepted">Accepted</span></div><div class="d" style="white-space:normal">${esc(q.number)} · ${fmtWhen(a.at)} · ${a.startEarly ? "happy to start straight away" : "book from " + fmtDate(addDays(q.acceptedOn, 15))}</div></div><div class="row"><span class="amt">${gbp(totals(q).total)}</span><button class="btn sm primary" data-act="bookOnline" data-id="${q.id}">Book it</button><button class="btn sm ghost" data-act="skipBook" data-id="${q.id}" aria-label="Already booked, take off list">Hide</button></div></div>`; }).join("")}
+    ${replies.map(q => { const c = cust(q.customerId), m = (q.messages || []).slice(-1)[0], dec = q.status === "declined" && q.decline;
+      const what = dec && (!m || String(q.decline.at) > String(m.at)) ? `<span class="pill declined">Declined</span></div><div class="d">${q.decline.reason ? "“" + esc(q.decline.reason) + "”" : "No reason given"} · ${fmtWhen(q.decline.at)}` : `<span class="pill sent">Question</span></div><div class="d" style="white-space:normal">“${esc(m ? m.text : "")}” · ${m ? fmtWhen(m.at) : ""}`;
+      return `<div class="item" style="cursor:default;flex-wrap:wrap"><div class="main" style="min-width:220px"><div class="t">${esc(c.name)} ${what}</div></div><div class="row">${c.phone && !dec ? msgButtons(c.phone, "Hi " + fillMsg("{first}", c) + ", ") : ""}<button class="btn sm" data-open="quote" data-id="${q.id}">Open</button><button class="btn sm ghost" data-act="seenReply" data-id="${q.id}">Done</button></div></div>`; }).join("")}
+    </div></section>`; })()}
   ${remind.length ? `<section class="panel"><div class="row"><h2>Reminders for tomorrow</h2><span class="spacer"></span><span class="hint">${remind.filter(j => j.remindedOn).length} of ${remind.length} sent</span></div>
     <p class="hint">Tap WhatsApp or Text, press send, then come back here for the next one. Change the wording in Business.</p><div class="list">${remind.map(reminderRow).join("")}</div></section>` : ""}
   ${reviews.length ? `<section class="panel"><div class="row"><h2>Ask for a Google review</h2><span class="spacer"></span><span class="hint">${reviews.length} paid recently</span></div>
@@ -592,7 +644,7 @@ VIEWS.today = function(){
   <div class="grid2">
     <section class="panel"><h2>Needs a call</h2>
       <div class="list">${fu.length || ch.length ? "" : `<div class="empty">Nobody to chase today. Sent quotes get a follow-up ${b.followUpDays} days later, and unpaid invoices show here the day after they're due.</div>`}
-      ${fu.map(q => { const c = cust(q.customerId); return `<div class="item" data-open="quote" data-id="${q.id}"><div class="main"><div class="t">${esc(c.name)} <span class="pill sent">Quote follow-up</span></div><div class="d">${esc(q.number)} · sent ${fmtDate(q.sentOn)} · ${esc(c.phone || "no phone")}</div></div><div class="amt">${gbp(totals(q).total)}</div></div>`; }).join("")}
+      ${fu.map(q => { const c = cust(q.customerId); return `<div class="item" data-open="quote" data-id="${q.id}"><div class="main"><div class="t">${esc(c.name)} <span class="pill sent">Quote follow-up</span></div><div class="d">${esc(q.number)} · sent ${fmtDate(q.sentOn)}${q.shareToken ? " · " + esc(openedText(q).toLowerCase()) : ""} · ${esc(c.phone || "no phone")}</div></div><div class="amt">${gbp(totals(q).total)}</div></div>`; }).join("")}
       ${ch.map(i => { const c = cust(i.customerId); return `<div class="item" data-open="invoice" data-id="${i.id}"><div class="main"><div class="t">${esc(c.name)} <span class="pill overdue">Payment due</span></div><div class="d">${esc(i.number)} · due ${fmtDate(i.dueDate)} (${daysBetween(i.dueDate, t)} days ago)</div></div><div class="amt">${gbp(totals(i).total)}</div></div>`; }).join("")}
       </div></section>
     <section class="panel"><div class="row"><h2>Next 7 days</h2><span class="spacer"></span><button class="btn sm" data-act="route" data-date="${t}">Today's route</button><button class="btn sm" data-act="newJob">Book a job</button></div>
@@ -637,7 +689,7 @@ function jobRow(j, clashDay){
 }
 function quoteRow(q){
   const c = cust(q.customerId);
-  return `<div class="item" data-open="quote" data-id="${q.id}"><div class="main"><div class="t">${esc(c.name)}</div><div class="d"><span class="mono">${esc(q.number)}</span> · ${fmtDate(q.date)} · ${esc((q.lines || []).map(l => l.name).join(", "))}</div></div><span class="pill ${esc(q.status)}">${esc(q.status)}</span><div class="amt">${gbp(totals(q).total)}</div></div>`;
+  return `<div class="item" data-open="quote" data-id="${q.id}"><div class="main"><div class="t">${esc(c.name)}</div><div class="d"><span class="mono">${esc(q.number)}</span> · ${fmtDate(q.date)} · ${esc((q.lines || []).map(l => l.name).join(", "))}</div></div>${q.newReply ? '<span class="pill overdue">New reply</span>' : ""}${q.status === "sent" && num(q.opens) ? '<span class="pill job">Opened</span>' : ""}<span class="pill ${esc(q.status)}">${esc(q.status)}</span><div class="amt">${gbp(totals(q).total)}</div></div>`;
 }
 function invoiceRow(i){
   const c = cust(i.customerId), st = invStatus(i);
@@ -815,6 +867,9 @@ async function saveQuote(){
   d.lines = d.lines.filter(l => l.name || l.serviceId);
   if (!d.lines.length) { toast("Add at least one service."); return; }
   if (!d.number) d.number = await nextNumber("quote");
+  const cur = d.id && S.quotes[d.id];
+  if (cur) ONLINE_KEYS.forEach(k => { if (k in cur) d[k] = cur[k]; else delete d[k]; });
+  if (!d.shareToken) d.shareToken = newToken();
   const id = await put("quotes", d);
   toast("Quote " + d.number + " saved"); draft = null; go("quote", {id});
 }
@@ -837,30 +892,34 @@ function docHTML(kind, rec){
     ${rec.notes ? `<div class="foot">${esc(rec.notes)}</div>` : ""}
     ${bank}
     <div class="foot">${esc(kind === "quote" ? b.quoteNote : b.invoiceNote)}</div>
-    ${kind === "quote" && String(b.terms || "").trim() ? `<div class="foot"><b>Terms and conditions</b>\n${esc(b.terms.trim())}</div>` : ""}</div>`;
+    ${kind === "quote" ? termsHTML(rec) : ""}</div>`;
 }
 function shareText(kind, rec){
   const b = biz(), c = cust(rec.customerId), t = totals(rec), first = (c.name || "").split(" ")[0];
   const items = (rec.lines || []).map(l => "• " + l.name + " – " + gbp(lineAmount(l).amount)).join("\n");
   const dep = kind === "quote" ? depositOf(rec) : 0, paidDep = kind === "invoice" ? invDeposit(rec) : 0;
-  if (kind === "quote") return `Hi ${first}, thanks for getting in touch with ${b.name}. Here's your quote (${rec.number}):\n\n${items}\n\nTotal: ${gbp(t.total)}${t.vatOn ? " inc. VAT" : ""}${dep > 0 ? `\nA deposit of ${gbp(dep)} secures your date.` : ""}\n\nThe quote is valid for ${b.validDays} days. Just reply here to book a date.\n\n${b.owner || b.name}${b.phone ? "\n" + b.phone : ""}`;
+  if (kind === "quote") { const link = quoteLink(rec); return `Hi ${first}, thanks for getting in touch with ${b.name}. Here's your quote (${rec.number}):\n\n${items}\n\nTotal: ${gbp(t.total)}${t.vatOn ? " inc. VAT" : ""}${dep > 0 ? `\nA deposit of ${gbp(dep)} secures your date.` : ""}\n\n${link ? `See the full quote and accept it online here:\n${link}\n\nThe quote is valid for ${b.validDays} days. Any questions, just reply here.` : `The quote is valid for ${b.validDays} days. Just reply here to book a date.`}\n\n${b.owner || b.name}${b.phone ? "\n" + b.phone : ""}`; }
   return `Hi ${first}, here's your invoice ${rec.number} from ${b.name}.\n\n${items}\n\n${paidDep > 0 ? `Total ${gbp(t.total)}, less your ${gbp(paidDep)} deposit.\nLeft to pay: ${gbp(t.total - paidDep)}` : `Total due: ${gbp(t.total)}`} by ${fmtLong(rec.dueDate)}.${b.accountNo ? `\n\nBank transfer to ${b.bankName}\nSort code ${b.sortCode}\nAccount ${b.accountNo}\nReference ${rec.number}` : ""}\n\nThank you!\n${b.owner || b.name}`;
 }
 function sendBar(kind, rec){
   const c = cust(rec.customerId), txt = shareText(kind, rec);
   const wa = c.phone ? `https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(txt)}` : `https://wa.me/?text=${encodeURIComponent(txt)}`;
   const mail = `mailto:${encodeURIComponent(c.email || "")}?subject=${encodeURIComponent((kind === "quote" ? "Your quote " : "Invoice ") + rec.number + " from " + biz().name)}&body=${encodeURIComponent(txt)}`;
-  return `<div class="row"><button class="btn" data-act="pdf" data-kind="${kind}" data-id="${rec.id}">Download PDF</button>
-    <a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>
-    <a class="btn" href="${esc(mail)}">Email</a>
-    <button class="btn" data-act="copy" data-kind="${kind}" data-id="${rec.id}">Copy message</button></div>
-    <p class="hint">WhatsApp and Email open with the message written for you. Attach the PDF if you want them to have the full document.${c.email ? "" : " This customer has no email saved."}</p>`;
+  const qs = kind === "quote" ? ` data-qsent="${rec.id}"` : "";
+  const sms = kind === "quote" && c.phone ? `<a class="btn"${qs} href="${esc(`sms:${String(c.phone).replace(/[^\d+]/g, "")}?&body=${encodeURIComponent(txt)}`)}">Text</a>` : "";
+  return `<div class="row"><a class="btn"${qs} href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>${sms}
+    <a class="btn"${qs} href="${esc(mail)}">Email</a>
+    <button class="btn"${qs} data-act="copy" data-kind="${kind}" data-id="${rec.id}">Copy message</button>
+    <button class="btn" data-act="pdf" data-kind="${kind}" data-id="${rec.id}">Download PDF</button></div>
+    <p class="hint">${kind === "quote" && rec.shareToken ? "The message includes their private link to view and accept the quote online. Sending it marks the quote as sent." : "WhatsApp and Email open with the message written for you. Attach the PDF if you want them to have the full document."}${c.email ? "" : " This customer has no email saved."}</p>`;
 }
 VIEWS.quote = function(){
   const q = S.quotes[view.id]; if (!q) return `<div class="panel">This quote was deleted. <button class="btn sm" data-tab="quotes">Back to quotes</button></div>`;
   const c = cust(q.customerId), inv = q.invoiceId && S.invoices[q.invoiceId];
   const job = Object.values(S.jobs).find(j => j.quoteId === q.id);
-  return `<div class="head"><div><h1>${esc(q.number)} <span class="pill ${esc(q.status)}">${esc(q.status)}</span></h1><p><a href="#" data-open="customer" data-id="${q.customerId}">${esc(c.name)}</a> · ${gbp(totals(q).total)}${q.status === "sent" && q.followUpOn ? " · follow up " + fmtDate(q.followUpOn) : ""}</p></div>
+  // Older quotes get their online link the first time they're opened here; replies count as read once seen.
+  if (!q.shareToken || q.newReply) { const prev = view.after; view.after = async () => { if (prev) prev(); const cur = S.quotes[q.id]; if (!cur) return; const n = Object.assign({}, cur), fresh = !n.shareToken; if (fresh) n.shareToken = newToken(); delete n.newReply; await put("quotes", n); if (fresh && view.name === "quote" && view.id === q.id && !document.querySelector("#bookbox > *")) render(); }; }
+  return `<div class="head"><div><h1>${esc(q.number)} <span class="pill ${esc(q.status)}">${esc(q.status)}</span></h1><p><a href="#" data-open="customer" data-id="${q.customerId}">${esc(c.name)}</a> · ${gbp(totals(q).total)}${q.status === "sent" && q.followUpOn ? " · follow up " + fmtDate(q.followUpOn) : ""}${q.status === "sent" && q.shareToken ? " · " + esc(openedText(q).toLowerCase()) : ""}</p></div>
     <div class="row"><button class="btn" data-act="editQuote" data-id="${q.id}">Edit</button><button class="btn" data-act="dupQuote" data-id="${q.id}">Duplicate</button></div></div>
   <section class="panel"><h3>What's next</h3>
     <div class="row" style="margin-top:8px">
@@ -875,8 +934,25 @@ VIEWS.quote = function(){
     <span class="spacer"></span><span id="delq"><button class="btn sm ghost danger" data-act="askDel" data-kind="quotes" data-id="${q.id}">Delete</button></span></div>
     ${q.privateNotes ? `<p class="hint" style="margin-top:10px"><b>Private notes:</b> ${esc(q.privateNotes)}</p>` : ""}
     <div id="bookbox"></div></section>
+  ${onlinePanel(q)}
   <section class="panel"><h3>Send to ${esc(c.name)}</h3>${sendBar("quote", q)}</section>
   ${docHTML("quote", q)}`;
+};
+function onlinePanel(q){
+  const link = quoteLink(q), a = q.acceptance, d = q.decline, msgs = q.messages || [];
+  if (!link) return "";
+  const rows = [];
+  if (a) rows.push(`<p style="margin:8px 0 0"><span class="pill accepted">Accepted online</span> by <b>${esc(a.name)}</b> on ${fmtWhen(a.at)}${num(a.total) ? " at " + gbp(num(a.total)) : ""}.${a.agreed && (a.terms || []).length ? " Ticked to agree to the " + esc((a.terms || []).join(" and ").toLowerCase()) + "." : ""}</p>
+    <p class="hint" style="margin:4px 0 0">${a.startEarly ? "<b>Asked you to start within their 14-day cancellation period</b>, so you can book them in straight away." : "Didn't ask to start early, so book them in from " + fmtDate(addDays(q.acceptedOn || today(), 15)) + " (after their 14-day cancellation period) unless they tell you otherwise."} ${a.photos ? "Happy for you to use before and after photos." : "No permission to use photos in marketing."}</p>`);
+  if (d) rows.push(`<p style="margin:8px 0 0"><span class="pill declined">Declined online</span> on ${fmtWhen(d.at)}${d.name ? " by " + esc(d.name) : ""}${d.reason ? `: “${esc(d.reason)}”` : "."}</p>`);
+  msgs.forEach(m => rows.push(`<div class="item" style="cursor:default"><div class="main"><div class="t" style="white-space:normal">“${esc(m.text)}”</div><div class="d">${esc(m.name || "Customer")} · ${fmtWhen(m.at)}</div></div></div>`));
+  const c = cust(q.customerId);
+  return `<section class="panel"><div class="row"><h3>Online quote</h3><span class="spacer"></span><span class="hint">${esc(openedText(q))}</span></div>
+    ${rows.join("")}
+    ${msgs.length && c.phone ? `<div class="row" style="margin-top:8px">${msgButtons(c.phone, "Hi " + fillMsg("{first}", c) + ", ")}<span class="hint">Reply to their question from your phone.</span></div>` : ""}
+    <div class="row" style="margin-top:10px"><input type="text" readonly value="${esc(link)}" style="flex:1;min-width:200px" onclick="this.select()" aria-label="Customer's quote link">
+      <button class="btn sm" data-act="copyLink" data-id="${q.id}">Copy link</button><a class="btn sm" href="${esc(link)}?preview" target="_blank" rel="noopener">Preview</a></div>
+    <p class="hint" style="margin-top:6px">Only someone with this link can see this one quote. Preview shows what they see without counting as an open.${a ? "" : ` <button class="btn sm ghost" data-act="newLink" data-id="${q.id}" style="padding:0">Turn off this link and make a new one</button>`}</p></section>`;
 };
 
 /* booking */
@@ -1552,7 +1628,10 @@ VIEWS.business = function(){
     <label class="f">Follow up sent quotes after (days)<input type="number" id="b-fu" value="${esc(b.followUpDays)}"></label>
     <label class="f">Quotes valid for (days)<input type="number" id="b-valid" value="${esc(b.validDays)}"></label>
     <label class="f">Deposit to book (% of the quote, 0 for none)<input type="number" id="b-dep" min="0" max="100" value="${esc(b.depositPct || 0)}"></label>
-    <label class="f wide">Terms and conditions (printed on every quote; leave blank for none)<textarea id="b-terms" rows="5" placeholder="e.g. Payment is due within 7 days of the work. We need access to an outside tap. Cancellations with less than 24 hours' notice may be charged.">${esc(b.terms || "")}</textarea></label>
+    <label class="f wide">General terms and conditions (on every quote; leave blank for none)<textarea id="b-terms" rows="5" placeholder="e.g. Payment is due within 7 days of the work. We need access to an outside tap. Cancellations with less than 24 hours' notice may be charged.">${esc(b.terms || "")}</textarea></label>
+    <label class="f wide">Roof cleaning terms (added to quotes with a roof service)<textarea id="b-troof" rows="6" placeholder="Paste your roof cleaning terms here">${esc(b.termsRoof || "")}</textarea></label>
+    <label class="f wide">Driveway and patio cleaning terms (added to quotes with a driveway or patio service)<textarea id="b-tdrive" rows="6" placeholder="Paste your driveway and patio terms here">${esc(b.termsDrive || "")}</textarea></label>
+    <p class="hint wide">Which terms a service gets is set under Services and prices below, in each service's "T&amp;Cs" box. A quote with both kinds of work shows both. Customers tick to agree to them when they accept online.</p>
     <label class="f wide">Note at the bottom of quotes<textarea id="b-qnote">${esc(b.quoteNote)}</textarea></label>
     <label class="f wide">Note at the bottom of invoices<textarea id="b-inote">${esc(b.invoiceNote)}</textarea></label>
     <label class="f wide">Day-before reminder message. You can use {first}, {day}, {time}, {job}, {business} and {owner}<textarea id="b-rnote">${esc(b.remindMsg)}</textarea></label>
@@ -1581,6 +1660,7 @@ function svcHTML(s){
     ${s.unit === "property" ? `<span></span>` : `<label class="f">${s.unit === "fixed" ? "Price" : "Rate"} (£)<input type="number" step="0.01" data-s="rate" value="${esc(s.rate)}"></label>`}
     <label class="f">Minimum (£)<input type="number" step="0.01" data-s="min" value="${esc(s.min || "")}" placeholder="none"></label>
     <label class="f">Mins on site<input type="number" step="5" inputmode="numeric" data-s="mins" value="${esc(s.mins || "")}" placeholder="e.g. 30"></label>
+    <label class="f">T&amp;Cs<select data-s="terms">${[["auto", "Guess from name" + (() => { const k = lineTermsKind({name: s.name}); return k === "roof" ? " (roof)" : k === "drive" ? " (driveway/patio)" : " (general only)"; })()], ["roof", "Roof cleaning"], ["drive", "Driveway and patio"], ["none", "General only"]].map(([k, v]) => `<option value="${k}" ${(s.terms || "auto") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
     <span id="dels-${s.id}"><button class="btn sm ghost danger" data-act="askDel" data-kind="services" data-id="${s.id}">Remove</button></span>
     ${["m2","m","item"].includes(s.unit) ? `<div class="prop"><label class="f" style="grid-column:1/-1">Cheaper rate for bigger jobs (optional). Write "size=rate", e.g. <b>50=4, 100=3.50</b> means over 50 it's £4 each, over 100 it's £3.50 each<input type="text" data-s="tiers" value="${esc(s.tiers || "")}" placeholder="e.g. 50=4, 100=3.50"></label></div>` : ""}
     ${s.unit === "property" ? `<div class="prop">${PROPS.map(([k, v]) => `<label class="f">${v} (£)<input type="number" step="0.01" data-p="${k}" value="${esc(p[k] ?? "")}"></label>`).join("")}</div>` : ""}
@@ -1589,7 +1669,7 @@ function svcHTML(s){
 function readSvcs(){
   document.querySelectorAll("[data-svc]").forEach(el => {
     const s = S.services[el.dataset.svc]; if (!s) return;
-    el.querySelectorAll("[data-s]").forEach(i => { s[i.dataset.s] = ["name","unit","tiers"].includes(i.dataset.s) ? i.value.trim() : num(i.value); });
+    el.querySelectorAll("[data-s]").forEach(i => { s[i.dataset.s] = ["name","unit","tiers","terms"].includes(i.dataset.s) ? i.value.trim() : num(i.value); });
     const p = Object.assign({}, s.prop || {}); el.querySelectorAll("[data-p]").forEach(i => { p[i.dataset.p] = num(i.value); }); s.prop = p;
   });
 }
@@ -1645,10 +1725,10 @@ async function makePDF(kind, rec){
   if (rec.notes) foot.push("", rec.notes);
   if (kind === "invoice" && (b.bankName || b.accountNo)) foot.push("", "Pay by bank transfer", b.bankName, b.sortCode ? "Sort code: " + b.sortCode : "", b.accountNo ? "Account: " + b.accountNo : "", "Reference: " + rec.number);
   foot.push("", kind === "quote" ? b.quoteNote : b.invoiceNote);
-  if (kind === "quote" && String(b.terms || "").trim()) foot.push("", "Terms and conditions", b.terms.trim());
+  if (kind === "quote") quoteTerms(rec).forEach(t => foot.push("", t.title, t.text));
   const lines = doc.splitTextToSize(foot.filter(v => v != null).join("\n"), W - 2 * M);
-  if (y + lines.length * 4.5 > 285) { doc.addPage(); y = M; }
-  doc.text(lines, M, y);
+  // Long T&Cs carry on over as many pages as they need.
+  for (const ln of lines) { if (y > 285) { doc.addPage(); y = M; } doc.text(ln, M, y); y += 4.5; }
   const blob = doc.output("blob");
   await saveFile((kind === "quote" ? "Quote " : "Invoice ") + rec.number + " - " + c.name + ".pdf", blob);
 }
@@ -1669,6 +1749,8 @@ document.addEventListener("click", ev => {
   if (j && !j.remindedOn) setTimeout(async () => { await put("jobs", Object.assign({}, j, {remindedOn: today()})); if (view.name === "today") render(); }, 300);
   const r = ev.target.closest("[data-review]"); const c = r && S.customers[r.dataset.review];
   if (c && !c.reviewAskedOn) setTimeout(async () => { await put("customers", Object.assign({}, c, {reviewAskedOn: today()})); render(); }, 300);
+  const qs = ev.target.closest("[data-qsent]"); const q = qs && S.quotes[qs.dataset.qsent];
+  if (q && q.status === "draft") setTimeout(async () => { await put("quotes", Object.assign({}, S.quotes[q.id], {status: "sent", sentOn: today(), followUpOn: addDays(today(), num(biz().followUpDays) || 3)})); toast("Marked as sent"); render(); }, 300);
 });
 document.addEventListener("click", async ev => {
   const el = ev.target.closest("[data-tab],[data-open],[data-act],[data-qf],[data-if],[data-cal],[data-day]");
@@ -1757,7 +1839,7 @@ const ACTIONS = {
   estCopy: async () => { const t = estText(); try { await navigator.clipboard.writeText(t); toast("Estimate copied. Paste it into WhatsApp or a text."); } catch (e) { toast("Couldn't copy on this device."); } },
   estQuote: () => { const d = estDoc(); if (!d.lines.length) return; est.sel = {}; startQuote(null, {customerId: "", date: today(), status: "draft", lines: d.lines, discount: 0, notes: "", vatOn: d.vatOn, vatRate: d.vatRate}); },
   editQuote: (el, id) => startQuote(null, S.quotes[id]),
-  dupQuote: (el, id) => { const q = JSON.parse(JSON.stringify(S.quotes[id])); ["id","number","invoiceId","sentOn","followUpOn","createdAt","updatedAt"].forEach(k => delete q[k]); q.status = "draft"; q.date = today(); startQuote(null, q); },
+  dupQuote: (el, id) => { const q = JSON.parse(JSON.stringify(S.quotes[id])); ["id","number","invoiceId","createdAt","updatedAt","pub","depositPaidOn","followUps"].concat(ONLINE_KEYS).forEach(k => delete q[k]); q.status = "draft"; q.date = today(); startQuote(null, q); },
   cancelQuote: () => { const id = draft && draft.id; draft = null; id ? go("quote", {id}) : go("quotes"); },
   addLine: () => { readDraftTop(); draft.lines.push(newLine(null)); render(); },
   delLine: (el) => { readDraftTop(); draft.lines.splice(+el.dataset.i, 1); if (!draft.lines.length) draft.lines.push(newLine(null)); render(); },
@@ -1768,9 +1850,16 @@ const ACTIONS = {
   accept: async (el, id) => { await put("quotes", Object.assign({}, S.quotes[id], {status: "accepted", acceptedOn: today()})); toast("Accepted. Book the job in below."); view.after = () => ACTIONS.bookFromQuote(null, id); render(); },
   decline: async (el, id) => { await put("quotes", Object.assign({}, S.quotes[id], {status: "declined"})); render(); },
   reopen: async (el, id) => { await put("quotes", Object.assign({}, S.quotes[id], {status: "sent", followUpOn: today()})); render(); },
-  bookFromQuote: (el, id) => { const box = $("#bookbox"); if (box) box.innerHTML = bookForm({act: "confirmBook", id}); },
+  bookFromQuote: (el, id) => { const box = $("#bookbox"); const q = S.quotes[id]; const a = q && q.acceptance;
+    if (box) box.innerHTML = (a && !a.startEarly ? `<p class="hint" style="margin-top:10px">${esc(a.name)} accepted online on ${fmtDate(q.acceptedOn)} and didn't ask to start early, so the earliest date is ${fmtDate(addDays(q.acceptedOn, 15))}, after their 14-day cancellation period.</p>` : "") + bookForm({act: "confirmBook", id, date: a && !a.startEarly && addDays(q.acceptedOn, 15) > addDays(today(), 7) ? addDays(q.acceptedOn, 15) : ""}); },
+  bookOnline: (el, id) => { go("quote", {id}); view.after = () => ACTIONS.bookFromQuote(null, id); render(); },
+  skipBook: async (el, id) => { await put("quotes", Object.assign({}, S.quotes[id], {bookSkipped: true})); toast("Taken off the list"); render(); },
+  seenReply: async (el, id) => { const q = Object.assign({}, S.quotes[id]); delete q.newReply; await put("quotes", q); render(); },
+  copyLink: async (el, id) => { try { await navigator.clipboard.writeText(quoteLink(S.quotes[id])); toast("Link copied"); } catch (e) { toast("Couldn't copy. Press and hold the link to copy it."); } },
+  newLink: async (el, id) => { if (!el.dataset.sure) { el.dataset.sure = "1"; el.textContent = "Tap again to turn off the old link"; return; } const q = Object.assign({}, S.quotes[id], {shareToken: newToken()}); ["opens","openedAt","lastOpenedAt"].forEach(k => delete q[k]); await put("quotes", q); toast("New link made. The old one no longer works."); render(); },
   confirmBook: async (el, id) => {
-    const q = S.quotes[id];
+    const q = S.quotes[id], a = q.acceptance, d = $("#b-date").value;
+    if (a && !a.startEarly && d && d < addDays(q.acceptedOn, 15) && !el.dataset.sure) { el.dataset.sure = "1"; el.textContent = "Book anyway"; toast(a.name + " didn't ask to start within their 14-day cancellation period. Check with them first, then tap Book anyway."); return; }
     await createJob({customerId: q.customerId, quoteId: q.id, title: (q.lines || []).map(l => l.name).join(", "), price: totals(q).total, lines: q.lines, notes: q.privateNotes || ""});
     render();
   },
@@ -1842,7 +1931,7 @@ const ACTIONS = {
     const v = s => $(s) ? $(s).value : "";
     await put("settings", Object.assign({}, biz(), {id: "business", name: v("#b-name").trim(), owner: v("#b-owner").trim(), phone: v("#b-phone").trim(), email: v("#b-email").trim(), website: v("#b-website").trim(), address: v("#b-address").trim(), routeStart: v("#b-rstart").trim(),
       bankName: v("#b-bank").trim(), sortCode: v("#b-sort").trim(), accountNo: v("#b-acc").trim(), paymentDays: num(v("#b-pay")) || 7, vatOn: $("#b-vaton").checked, vatRate: num(v("#b-vatrate")) || 20, vatNo: v("#b-vatno").trim(),
-      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), depositPct: Math.min(100, Math.max(0, num(v("#b-dep")))), terms: v("#b-terms"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
+      followUpDays: num(v("#b-fu")) || 3, validDays: num(v("#b-valid")) || 30, quoteNote: v("#b-qnote"), depositPct: Math.min(100, Math.max(0, num(v("#b-dep")))), terms: v("#b-terms"), termsRoof: v("#b-troof"), termsDrive: v("#b-tdrive"), invoiceNote: v("#b-inote"), leadMsg: v("#b-lnote"), remindMsg: v("#b-rnote"), reviewLink: v("#b-revlink").trim(), reviewMsg: v("#b-revmsg")}));
     toast("Details saved");
   },
   faConnect: () => faConnect(),

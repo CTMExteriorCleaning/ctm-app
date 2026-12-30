@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Your quote</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script src="/config.js"></script>
+<style>
+/* Customer-facing quote page: one centred sheet, light only (it's a document), big tap targets for phones. */
+:root{--bg:#eef2f3;--paper:#fff;--line:#d5dde1;--fg:#14222b;--muted:#5b6b75;--accent:#0a6a94;--ok:#1f7a4d;--ok-soft:#e2f2e9;--bad:#b3261e;--bad-soft:#fbe3e1;--warn:#a35f00;--warn-soft:#fbefd9;--stripe:#f2c400;
+  --f-display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;--f-body:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;--f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:16px;line-height:1.5}
+.bar{height:8px;background:repeating-linear-gradient(-45deg,var(--stripe) 0 10px,var(--fg) 10px 20px)}
+main{max-width:760px;margin:0 auto;padding:20px 14px 48px;display:flex;flex-direction:column;gap:16px}
+h1,h2,h3{font-family:var(--f-display);font-weight:700;line-height:1.1;margin:0;letter-spacing:.01em}
+.sheet{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:22px}
+.ph{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;border-bottom:4px solid var(--fg);padding-bottom:12px}
+.ph img{max-height:64px;max-width:200px}
+.ph h1{font-size:34px}
+.meta{font-size:14px;color:var(--muted);white-space:pre-line}
+.num{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;margin-top:16px}
+th{text-align:left;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line);padding:6px 4px}
+td{padding:10px 4px;border-bottom:1px solid #e3e7ea;vertical-align:top}
+td small{display:block;color:var(--muted);font-size:13.5px}
+.r{text-align:right;white-space:nowrap}
+.tot{margin:14px 0 0 auto;max-width:300px;display:grid;grid-template-columns:1fr auto;gap:4px 18px}
+.tot .g{font-family:var(--f-display);font-size:26px;font-weight:700;border-top:2px solid var(--fg);padding-top:4px}
+.foot{margin-top:16px;font-size:14.5px;color:#334;white-space:pre-wrap}
+details.terms{margin-top:16px;border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#f6f8f9}
+details.terms summary{cursor:pointer;font-weight:600}
+details.terms div{white-space:pre-wrap;font-size:14px;color:#334;margin-top:8px}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:18px}
+.panel h2{font-size:24px;margin-bottom:8px}
+.status{border-radius:10px;padding:14px 16px;font-weight:600}
+.status.ok{background:var(--ok-soft);color:var(--ok)}
+.status.no{background:#f0f2f3;color:var(--muted)}
+.status.warn{background:var(--warn-soft);color:var(--warn)}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:600;color:var(--muted);margin-top:12px}
+input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);border-radius:8px;padding:11px 12px;color:var(--fg);background:#fff}
+textarea{min-height:90px;resize:vertical}
+label.tick{flex-direction:row;align-items:flex-start;gap:10px;color:var(--fg);font-weight:500}
+label.tick input{width:22px;height:22px;flex:none;margin-top:1px}
+.btn{display:inline-flex;align-items:center;justify-content:center;font:inherit;font-weight:600;border:1px solid var(--line);background:#fff;color:var(--fg);border-radius:10px;padding:12px 18px;cursor:pointer;text-decoration:none;min-height:48px}
+.btn.primary{background:var(--ok);border-color:var(--ok);color:#fff;font-size:18px;width:100%}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--accent);text-decoration:underline;padding:8px}
+.btn[disabled]{opacity:.55;cursor:wait}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.err{color:var(--bad);font-weight:600;margin-top:10px}
+.small{font-size:13.5px;color:var(--muted)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media print{body{background:#fff}.bar,.panel,.btn,.status.warn{display:none!important}.sheet{border:0;padding:0}details.terms{border:0;background:none;padding:0}details.terms div{display:block!important}main{padding:0}}
+.loading{text-align:center;color:var(--muted);padding:60px 0}
+</style>
+</head>
+<body>
+<div class="bar"></div>
+<main id="page"><div class="loading">Loading your quote…</div></main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const gbp = n => "£" + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString("en-GB", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const parseISO = s => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, m - 1, d); };
+const fmtLong = s => s ? parseISO(s).toLocaleDateString("en-GB", {day: "numeric", month: "long", year: "numeric"}) : "";
+const token = decodeURIComponent((location.pathname.match(/\/q\/([^/?#]+)/) || [])[1] || new URLSearchParams(location.search).get("t") || "");
+const preview = new URLSearchParams(location.search).has("preview");
+const CFG = window.CTM_CONFIG || {};
+let D = null, mode = "";
+
+async function rpc(fn, body){
+  const res = await fetch(CFG.supabaseUrl + "/rest/v1/rpc/" + fn, {method: "POST", headers: {"Content-Type": "application/json", apikey: CFG.supabaseAnonKey}, body: JSON.stringify(body)});
+  if (!res.ok) throw new Error("status " + res.status);
+  return res.json();
+}
+function fail(msg){
+  $("#page").innerHTML = `<div class="panel"><h2>Sorry, we can't show this quote</h2><p>${esc(msg)}</p></div>`;
+}
+async function load(track){
+  try { D = await rpc("quote_public", {qt: token, track}); }
+  catch (e) { fail("Something went wrong loading it. Please try again in a minute, or get in touch with us."); return; }
+  if (!D || !D.quote) { fail("This link isn't working any more. Please get in touch and we'll send you an up-to-date quote."); return; }
+  document.title = "Quote " + (D.number || "") + " from " + (D.business.name || "");
+  draw();
+}
+
+function sheet(){
+  const q = D.quote, b = D.business, to = q.to || {};
+  const rows = (q.lines || []).map(l => `<tr><td><b>${esc(l.name)}</b>${l.desc ? `<small>${esc(l.desc)}</small>` : ""}${l.note ? `<small>${esc(l.note)}</small>` : ""}</td><td class="r num">${gbp(l.amount)}</td></tr>`).join("");
+  return `<div class="sheet">
+    <div class="ph"><div>${b.logo ? `<img src="${esc(b.logo)}" alt="${esc(b.name)}">` : `<h2 style="font-size:26px">${esc(b.name)}</h2>`}
+      <div class="meta" style="margin-top:6px">${esc([b.address, b.phone, b.email, b.website].filter(Boolean).join("\n"))}</div></div>
+      <div style="text-align:right"><h1>Quote</h1><div class="meta num">${esc(D.number)}</div>
+      <div class="meta">Date: ${fmtLong(q.date)}\nValid until: ${fmtLong(q.validUntil)}</div></div></div>
+    <div class="meta" style="margin-top:14px"><b style="color:var(--fg)">Prepared for</b>\n${esc([to.name, to.address, to.postcode].filter(Boolean).join("\n"))}</div>
+    <table><thead><tr><th>Work</th><th class="r">Price</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="tot num"><span>Subtotal</span><span class="r">${gbp(q.sub)}</span>${q.disc ? `<span>Discount</span><span class="r">-${gbp(q.disc)}</span>` : ""}${q.vatOn ? `<span>VAT ${esc(q.vatRate)}%</span><span class="r">${gbp(q.vat)}</span>` : ""}<span class="g">Total</span><span class="g r">${gbp(q.total)}</span>${q.deposit > 0 ? `<span>Deposit to book</span><span class="r">${gbp(q.deposit)}</span>` : ""}</div>
+    <div class="foot">${q.vatOn ? (b.vatNo ? "VAT number: " + esc(b.vatNo) : "") : "No VAT charged."}</div>
+    ${q.notes ? `<div class="foot">${esc(q.notes)}</div>` : ""}
+    ${q.quoteNote ? `<div class="foot">${esc(q.quoteNote)}</div>` : ""}
+    ${(q.terms || []).map(t => `<details class="terms" ${D.status === "accepted" ? "open" : ""}><summary>${esc(t.title)}</summary><div>${esc(t.text)}</div></details>`).join("")}
+  </div>`;
+}
+function depositBox(){
+  const q = D.quote, b = D.business;
+  if (!(q.deposit > 0)) return "";
+  const bank = b.accountNo ? `\n\nPay by bank transfer to:\n${esc(b.bankName || b.name)}${b.sortCode ? "\nSort code: " + esc(b.sortCode) : ""}\nAccount: ${esc(b.accountNo)}\nReference: ${esc(D.number)}` : "";
+  return `<p style="white-space:pre-line">A deposit of <b>${gbp(q.deposit)}</b> secures your date.${bank || " We'll let you know how to pay it."}</p>`;
+}
+function contactLine(){
+  const b = D.business, bits = [];
+  if (b.phone) bits.push(`call or message <a href="tel:${esc(String(b.phone).replace(/[^\d+]/g, ""))}">${esc(b.phone)}</a>`);
+  if (b.email) bits.push(`email <a href="mailto:${esc(b.email)}">${esc(b.email)}</a>`);
+  return bits.length ? `<p class="small">You can also ${bits.join(" or ")}.</p>` : "";
+}
+function actions(){
+  const q = D.quote, b = D.business, who = esc(b.owner ? b.owner.split(" ")[0] : b.name);
+  const expired = q.validUntil && q.validUntil < D.today;
+  const hasTerms = (q.terms || []).length > 0;
+  if (D.status === "accepted") return `<div class="status ok">You accepted this quote${D.acceptedOn ? " on " + fmtLong(D.acceptedOn) : ""}${D.acceptedBy ? " (" + esc(D.acceptedBy) + ")" : ""}. Thank you! ${who} will be in touch to book your date.</div>
+    <div class="panel"><h2>Your copy</h2><p>This page is your record of the quote${hasTerms ? " and the terms you agreed to" : ""}. It will stay at this link, so keep the message it came in, or save a copy now.</p>
+      ${D.acceptedAt ? `<p class="small">Accepted by ${esc(D.acceptedBy || "")} on ${new Date(D.acceptedAt).toLocaleString("en-GB", {dateStyle: "long", timeStyle: "short"})}.${D.startEarly ? " You asked us to start within your 14-day cancellation period if we can." : ""}${D.photos ? " You're happy for us to use before and after photos." : ""}</p>` : ""}
+      <div class="row"><button class="btn" onclick="window.print()">Save or print a copy</button></div>
+      ${depositBox()}</div>${questionPanel()}`;
+  if (mode === "decline") return `<div class="panel"><h2>Decline this quote</h2><p>No problem. If you'd like, tell us why. It helps us improve.</p>
+    <label>Reason (optional)<textarea id="x-msg" maxlength="2000" placeholder="e.g. found someone else, price, timing"></textarea></label>
+    <label>Your name<input type="text" id="x-name" autocomplete="name" maxlength="120"></label>
+    <div class="err" id="x-err"></div>
+    <div class="row"><button class="btn" data-do="decline">Decline quote</button><button class="btn ghost" data-mode="">Go back</button></div></div>`;
+  const acceptBox = D.status === "declined" && !mode ? `<div class="status no">You declined this quote${D.declinedOn ? " on " + fmtLong(D.declinedOn) : ""}. Changed your mind? <button class="btn ghost" data-mode="accept" style="min-height:0;padding:0 4px">Accept it after all</button></div>`
+    : expired ? `<div class="status warn">This quote expired on ${fmtLong(q.validUntil)}. Ask us below for an updated price.</div>`
+    : `<div class="panel" id="accept"><h2>Happy with the price?</h2>
+      ${depositBox()}
+      <label>Type your full name to accept<input type="text" id="a-name" autocomplete="name" maxlength="120"></label>
+      ${hasTerms ? `<label class="tick"><input type="checkbox" id="a-terms"> <span>I've read and agree to the ${(q.terms || []).length > 1 ? "terms above (" + (q.terms || []).map(t => esc(t.title.replace(/ terms$/, "").replace(/^./, c => c.toLowerCase()))).join(", ") + ")" : "terms above"}.</span></label>` : ""}
+      <p class="small" style="margin:14px 0 0">Optional:</p>
+      <label class="tick" style="margin-top:6px"><input type="checkbox" id="a-early"> <span>I'm happy for the work to start within my 14-day cancellation period if you can fit me in. I understand I'll pay for any work done if I cancel, and that I can't cancel once the job is finished.</span></label>
+      <label class="tick"><input type="checkbox" id="a-photos"> <span>You can use before and after photos of the work (never my address or anything that identifies me) on your website and social media.</span></label>
+      <div class="err" id="a-err"></div>
+      <div class="row"><button class="btn primary" data-do="accept">Accept quote ${gbp(q.total)}</button></div>
+      <div class="row" style="justify-content:space-between"><button class="btn ghost" data-mode="decline">Decline this quote</button><a class="btn ghost" href="#ask">Ask a question</a></div></div>`;
+  return acceptBox + questionPanel();
+}
+function questionPanel(){
+  return `<div class="panel" id="ask"><h2>Got a question?</h2>
+    ${mode === "asked" ? `<div class="status ok">Thanks, your question has been sent. We'll get back to you soon.</div>` : ""}
+    <label>Your question<textarea id="q-msg" maxlength="2000"></textarea></label>
+    <label>Your name<input type="text" id="q-name" autocomplete="name" maxlength="120"></label>
+    <div class="err" id="q-err"></div>
+    <div class="row"><button class="btn" data-do="question">Send question</button></div>${contactLine()}</div>`;
+}
+function draw(){
+  $("#page").innerHTML = (preview ? `<div class="status warn">Preview: this is what your customer sees. Opening it here isn't counted, and the buttons are switched off.</div>` : "") + sheet() + actions();
+}
+
+document.addEventListener("click", async ev => {
+  const m = ev.target.closest("[data-mode]");
+  if (m) { mode = m.dataset.mode; draw(); if (mode) { const f = $("#accept, .panel h2"); if (f) f.scrollIntoView({behavior: "smooth"}); } return; }
+  const b = ev.target.closest("[data-do]"); if (!b) return;
+  const what = b.dataset.do, pre = what === "accept" ? "a" : what === "decline" ? "x" : "q";
+  const name = ($("#" + pre + "-name") || {}).value || "", message = ($("#" + pre + "-msg") || {}).value || "";
+  const agreed = !!($("#a-terms") && $("#a-terms").checked), early = !!($("#a-early") && $("#a-early").checked), photos = !!($("#a-photos") && $("#a-photos").checked);
+  const err = $("#" + pre + "-err"); err.textContent = "";
+  if (preview) { err.textContent = "Buttons are switched off in preview."; return; }
+  if (what === "accept" && !name.trim()) { err.textContent = "Please type your name."; return; }
+  if (what === "accept" && $("#a-terms") && !agreed) { err.textContent = "Please tick to agree to the terms and conditions."; return; }
+  if (what === "question" && !message.trim()) { err.textContent = "Please type your question."; return; }
+  b.disabled = true; const label = b.textContent; b.textContent = "Sending…";
+  try {
+    const r = await rpc("quote_respond", {qt: token, what, name, message, agreed, early, photos});
+    if (r && r.error) { err.textContent = r.error; b.disabled = false; b.textContent = label; return; }
+    mode = what === "question" ? "asked" : "";
+    await load(false);
+    if (what === "accept") window.scrollTo({top: 0, behavior: "smooth"});
+    if (what === "question") { const a = $("#ask"); if (a) a.scrollIntoView(); }
+  } catch (e) { err.textContent = "That didn't send. Check your signal and try again."; b.disabled = false; b.textContent = label; }
+});
+
+if (!token || token.length < 24 || !CFG.supabaseUrl) fail("This link isn't complete. Please check you copied all of it.");
+else load(!preview);
+</script>
+</body>
+</html>
