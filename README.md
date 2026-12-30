@@ -21,6 +21,17 @@ It's a single static page (`index.html`) with data stored in Supabase.
    Then in Supabase, under **Authentication → Sign In / Providers**, turn off **Allow new users to sign up** so nobody else can register.
 5. To bring across data from the Claude version: in the old app, go to **Business → Download full backup**. In the new site, go to **Business → Restore from backup**.
 
+## Online quotes
+
+Every saved quote gets a private link (`/q/<code>`), which the WhatsApp, Text and Email messages include.
+The customer sees the quote (served by `quote.html`) and can accept it with their name and a T&Cs tick, decline it, or ask a question.
+The app shows when the link was opened, and accepted quotes show on the Today screen ready to book.
+
+Switch it on once: in Supabase, open **SQL Editor**, paste in `supabase/online-quotes.sql` and run it.
+
+T&Cs live in **Business → Quotes and follow-ups**: general terms, roof cleaning terms and driveway & patio terms.
+Each service's **T&Cs** box (under Services and prices) says which set it brings; a quote shows every set its services need.
+
 ## Meta leads (optional)
 
 Deploy the function with the Supabase CLI:
